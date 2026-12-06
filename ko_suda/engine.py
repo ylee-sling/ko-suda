@@ -223,14 +223,18 @@ class Server:
     def detokenize(self, ids: Sequence[int]) -> str:
         return str(self._post("/detokenize", {"tokens": [int(t) for t in ids]})["content"])
 
-    def apply_template(self, messages: Sequence[Mapping[str, str]]) -> str:
-        """The file's own chat template applied to ``messages``, the model's turn opened."""
-        return str(self._post("/apply-template", {"messages": list(messages)})["prompt"])
+    def apply_template(self, messages: Sequence[Mapping[str, str]], thinking: bool | None = None) -> str:
+        """The file's own chat template applied to ``messages``, the model's turn opened. ``thinking`` (for a
+        template that has the switch, Gemma 4's): False renders the prompt with thinking off; None says nothing."""
+        body: dict[str, Any] = {"messages": list(messages)}
+        if thinking is not None:
+            body["chat_template_kwargs"] = {"enable_thinking": bool(thinking)}
+        return str(self._post("/apply-template", body)["prompt"])
 
-    def chat_ids(self, messages: Sequence[Mapping[str, str]]) -> list[int]:
+    def chat_ids(self, messages: Sequence[Mapping[str, str]], thinking: bool | None = None) -> list[int]:
         """The prompt of a conversation as token ids: the file's template, its special tokens parsed, exactly
         one ``<bos>`` at the start."""
-        prompt = self.apply_template(messages)
+        prompt = self.apply_template(messages, thinking)
         ids = [int(t) for t in self.tokenize(prompt, add_special=False, parse_special=True)]
         bos = [int(t) for t in self.tokenize("", add_special=True)]
         if bos and ids[:len(bos)] != bos:

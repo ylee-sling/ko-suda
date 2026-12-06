@@ -22,9 +22,21 @@ and chat-VPA itself is unchanged.
 | `scripts/ncp/stage0.sh` | the shape of `scripts/ncp/e2_qat_stage0.sh` | rewritten; it compiles nothing: `setup` uses ko-suda's own llama.cpp and fetches the release's CPU build (hash pinned) if it is missing; nothing of chat-VPA's is used |
 | `tests/test_engine.py` | `tests/test_e2_qat_engine.py` (command lines, requests) | adapted; the pool and memory tests are new |
 
-Not ported yet (Stage 1 and Stage 2 will need them): the low-memory LoRA trainer, the tensor-by-tensor merge and
-`quantize_like` (`e2_qat_target.py`), the rollout chunk writer (`e2_qat_rollouts.py`), `mirror_weights`
-(`e2_qat_gguf.py`), the standalone benchmark (`e2_qat_bench.py`).
+Ported for Stage 1 on 6 December 2026, under the same relicensing (the author's instruction of that day):
+
+| ko-suda | From chat-VPA | What changed |
+|---|---|---|
+| `ko_suda/rollouts.py` | `chat_vpa/e2_qat_rollouts.py`: `chunk_paths`, `done_numbers`, `spent_seconds`, `ChunkWriter` | the records are whole dialogues and judgements; the pool is `engine.run_pool`; the budget is the caller's |
+| `ko_suda/train.py` | `chat_vpa/e2_qat_target.py`: `LoRALinear`, `add_lora`, `lora_state`, `deltas`, `capped_cross_entropy`, `batch_loss`, `micro_batches`, `SFTConfig`, `SFTTrainer`; `chat_vpa/train_e0.py`: `EpochStream` | Gemma 3's text model; an example is scored on several spans; the horizon is given in epochs, not by a timing run; JSON-lines metrics |
+| `ko_suda/export.py` | `chat_vpa/e2_qat_target.py`: `write_safetensors`, `merge_checkpoint`, the conversion of `quantize_like` | Gemma 3's keys; plain Q4_0 as Stage 0 made `qat-q4_0`, not typed after a stock file |
+| `tests/test_sft_train.py` | `tests/test_e2_qat_stage2.py`: the LoRA, loss, merge, safetensors, micro-batch and schedule tests | a tiny Gemma 3 in place of a tiny Gemma 4. `test_micro_batches_and_records` lost its half about `sft_record`, a function that was not ported: examples have spans now, and `test_an_example_is_the_prompt_the_engine_writes_and_the_replies` covers what it covered |
+
+New for Stage 1, not ported: `ko_suda/dialogue.py`, `filters.py`, `sft.py`, `stage1.py`, `ko_suda/guard/`,
+`scripts/ncp/stage1.sh`, `scripts/make_banter_sealed.py`, and everything under `data/stage1/`, `data/guard/` and
+`data/sealed/`.
+
+Not ported yet (Stage 2 may need them): `type_overrides` and `quantize_like`'s typing after a stock file
+(`e2_qat_target.py`), `mirror_weights` (`e2_qat_gguf.py`), the standalone benchmark (`e2_qat_bench.py`).
 
 Not carried over at all: speculative decoding, drafters and their counters, the mirror's counts, everything
 specific to Gemma 4's architecture.

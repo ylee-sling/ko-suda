@@ -32,3 +32,14 @@ def llama_backend(tmp_path_factory: pytest.TempPathFactory) -> Path:
     path = tmp_path_factory.mktemp("llama") / "backend.json"
     path.write_text(json.dumps(resolved))
     return path
+
+
+@pytest.fixture(scope="session")
+def tiny_models(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
+    """Stage 0's stand-ins (``ko_suda.tiny.build_tiny``): two tiny Gemma 3 checkpoints with their SentencePiece
+    tokenizer. Skips without torch or sentencepiece."""
+    pytest.importorskip("torch")
+    pytest.importorskip("sentencepiece")
+    from ko_suda.tiny import build_tiny
+
+    return build_tiny(tmp_path_factory.mktemp("tiny-models"))

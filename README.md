@@ -46,6 +46,19 @@ bash scripts/ncp/stage0.sh show     # the reading, or whether the run is running
 
 `python -m ko_suda.env llama` says what it finds of llama.cpp and what it is ready for.
 
+Stage 1 (`docs/stage1.md`): the teacher's dialogues, the filters, the LoRA fine-tune, the export, the gates.
+
+```bash
+bash scripts/ncp/stage1.sh dry      # every part on stand-ins, CPU only, about a minute
+bash scripts/ncp/stage1.sh check    # Stage 0's reading, the teacher's file and its benchmark on the L4
+bash scripts/ncp/stage1.sh pilot    # the pilot in tmux (session ko-suda-s1), read by the registered gates
+bash scripts/ncp/stage1.sh run      # the full run; refused until the pilot's verdict is go
+bash scripts/ncp/stage1.sh show     # the reading (PHASE=full for the full run's)
+```
+
+The guardrail (`docs/guardrail_spec.md`): `ko_suda/guard/` is the reference, `data/guard/vectors.json` the test
+vectors for the Swift and Kotlin ports; `python -m ko_suda.guard scan "..."` reads one text.
+
 ## Licence
 
 Apache-2.0 (`LICENSE`, `NOTICE`). Parts were ported from chat-VPA and relicensed by their copyright holder:

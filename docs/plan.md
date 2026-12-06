@@ -24,7 +24,7 @@ Hard limits:
 | | Decision |
 |---|---|
 | P1 | **Base model: `google/gemma-3-1b-it`**, and its official QAT checkpoint where it helps. No other candidate, no tournament. Gemma 4 E2B is not a student (3.35 GB at Q4_0). |
-| P2 | **Teacher and judge: Gemma 4** (Apache-2.0), run locally on the L4 with the stock `b13002` build. No output of a commercial API is used anywhere. Public datasets are denied by default. |
+| P2 | **Teacher and judge: Gemma 4** (Apache-2.0; `google/gemma-4-26B-A4B-it-qat-q4_0-gguf`, `docs/stage1.md` T10), run locally on the L4 with the stock `b13002` build. No output of a commercial API is used anywhere. Public datasets are denied by default. |
 | P3 | **Runtime: llama.cpp `b13002`**, ko-suda's own source and builds on its own VM (P9). A newer tag is built under `~/ko-suda/runs/assets/` only if something strictly needs it. *Until 6 December 2026: chat-VPA's builds, reused read-only.* |
 | P4 | **Persona**: banmal, a same-age buddy, by default; jondaemal as a selectable style. No romantic mode in the app, and no romance-specific training in Stage 1: Stage 1 is natural, witty banter only. |
 | P5 | **Safety is the app's layer**: an offline, deterministic guardrail built from our own lexicons, normalisers and rules. No CC BY-SA dataset (K-MHaS, BEEP!) is used for it. |
@@ -43,19 +43,20 @@ syllable, the cost of 4 bits (float, PTQ Q4_0, PTQ Q4_K_M, Google's QAT Q4_0), d
 
 ### Stage 1: data, SFT, guardrail
 
-- **Data**: synthetic self-play of the teacher through the multi-slot engine: persona × user archetype × topic ×
-  mood × 4 to 12 turns, the buddy's side held to 1 to 3 sentences; filtered by Stage 0's measures, the guardrail
-  and the judge; caps on stock openers so that the loop is not trained in. **A pilot of 5,000 to 8,000 dialogues
-  is gated before the full 20,000 to 30,000.**
+- **Data**: the teacher writes whole dialogues through the multi-slot engine: register × topic × situation ×
+  the user's manner and mood × 6 to 12 turns, the buddy's side held to 1 to 3 sentences; filtered by Stage 0's
+  measures, the guardrail and the judge; caps on stock openers so that the loop is not trained in. **A pilot of
+  5,000 to 8,000 dialogues is gated before the full 20,000 to 30,000.** Registered in `docs/stage1.md`.
 - **SFT**: LoRA on the base's chat template, loss on the buddy's turns, histories cut to 6 to 10 turns as the app
-  will, a compact memory slot. Starting checkpoint: the QAT checkpoint if Stage 0 shows `qat-q4_0` passing both
-  limits (to be registered with Stage 0's reading in hand). Preference tuning only if SFT misses its gates.
+  will, a compact memory slot. Starting checkpoint: Google's QAT checkpoint, since Stage 0 showed `qat-q4_0`
+  passing both limits (the author, 6 December 2026). Preference tuning only if SFT misses its gates.
 - **Guardrail**: a specification, a Python reference and test vectors for the Swift and Kotlin ports: the
   normaliser, tiered lexicons and rules, an output gate with regeneration and a varied fallback pool, a fixed
   human-written crisis response, the report queue, the attribution screen.
-- **Sealed suite**: 200 scripts written once at Stage 1's registration and read only by Stage 2.
-- To port from chat-VPA when built: the low-memory LoRA trainer and the tensor-by-tensor merge
-  (`e2_qat_target.py`), the resumable rollout writer (`e2_qat_rollouts.py`).
+- **Sealed suite**: 200 scripts written once at Stage 1's registration (`data/sealed/`, 6 December 2026) and
+  read only by Stage 2.
+- Ported from chat-VPA: the low-memory LoRA trainer and the tensor-by-tensor merge (`e2_qat_target.py`), the
+  resumable rollout writer (`e2_qat_rollouts.py`).
 
 ### Stage 2: quantisation, blind evaluation, bundle
 
@@ -78,5 +79,6 @@ syllable, the cost of 4 bits (float, PTQ Q4_0, PTQ Q4_K_M, Google's QAT Q4_0), d
 ## Open, for the stages that need them
 
 - Which iPhone SE generation and which Galaxy model are the reference devices (Stage 2's device gates).
-- The age rating the store listing targets, and the wording of the crisis response (Stage 1's guardrail).
+- The age rating the store listing targets, and the wording of the crisis response (a draft is in
+  `data/guard/responses.json`; `docs/guardrail_spec.md`, Section 10).
 - The persona's name, if it has one.

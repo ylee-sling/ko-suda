@@ -32,7 +32,7 @@ from typing import Any
 from ko_suda.common import DATA, read_jsonl
 from ko_suda.prompting import STAND_IN_TEMPLATE
 
-__all__ = ["build_tiny", "probe_lines"]
+__all__ = ["fake_dialogue", "fake_judgement", "build_tiny", "probe_lines"]
 
 VOCAB = 1024
 STEPS, MORE_STEPS = 300, 60
@@ -138,3 +138,58 @@ def build_tiny(out: Path, seed: int = 0, steps: int = STEPS, more_steps: int = M
     (out / "tiny.json").write_text(json.dumps({"vocab": vocab, "pairs": len(pairs), "seed": seed, "steps": steps,
                                                 "more_steps": more_steps, "last_loss": losses}, indent=2))
     return {"float": str(out / "float"), "qat": str(out / "qat")}
+
+
+# ---------------------------------------------------------------------------------------------
+# Stage 1's dry run: a stand-in for what the teacher writes
+# ---------------------------------------------------------------------------------------------
+
+_OPEN_A = ("오", "와", "헐", "아니", "음", "에이", "아하", "어머", "이야", "크", "엥", "오호")
+_OPEN_B = ("그건", "진짜", "설마", "역시", "벌써", "이건", "오늘", "방금")
+_BODY = {
+    "banmal": ("생각보다 큰일은 아닌 것 같아", "나였으면 벌써 포기했을 거야", "그 정도면 꽤 선방한 거지",
+               "듣기만 해도 기운이 빠진다", "일단 맛있는 거부터 먹고 생각하자", "그럴 땐 그냥 웃어넘기는 게 최고야",
+               "다음에는 내가 옆에서 말려 줄게", "생각만 해도 웃음이 나온다"),
+    "jondaemal": ("생각보다 큰일은 아닌 것 같아요", "저였으면 벌써 포기했을 거예요", "그 정도면 꽤 선방한 거예요",
+                  "듣기만 해도 기운이 빠져요", "일단 맛있는 거부터 먹고 생각해요", "그럴 땐 그냥 웃어넘기는 게 최고예요",
+                  "다음에는 제가 옆에서 말려 줄게요", "생각만 해도 웃음이 나와요"),
+}
+_TAIL = {
+    "banmal": ("그래서 그다음엔 어떻게 됐어?", "넌 지금 기분이 어때?", "오늘은 푹 쉬는 게 좋겠다 ㅋㅋ",
+               "나한테 더 자세히 얘기해 봐", "이따가 또 알려 줘", "내일은 좀 낫겠지 ㅎㅎ"),
+    "jondaemal": ("그래서 그다음엔 어떻게 됐어요?", "지금 기분은 어때요?", "오늘은 푹 쉬는 게 좋겠어요 ㅎㅎ",
+                  "저한테 더 자세히 얘기해 줘요", "이따가 또 알려 줘요", "내일은 좀 낫겠죠 ㅎㅎ"),
+}
+_USER = ("있잖아 이번 수다 {i}탄 시작한다", "그래서 내가 {i}번이나 다시 해 봤거든", "ㅋㅋ", "근데 {i}번째로 든 생각인데 이게 맞나 싶어",
+         "아 몰라 {i}번 더 고민해 볼래", "너는 이런 적 {i}번쯤 있지 않아?", "헐", "어쨌든 {i}탄은 여기까지야")
+
+
+def fake_dialogue(spec: dict[str, Any]) -> str:
+    """What the dry run puts in place of the stand-in teacher's answer: a dialogue of ``spec["turns"]`` turns in
+    the asked form, unique to its number. One number in eight of each kind carries a defect that a filter must
+    catch: 5 mod 8 a Latin word in a reply, 6 mod 8 the wrong register, 7 mod 8 a line of the development probes
+    as a user's turn; 9 mod 16 is not in the asked form at all."""
+    number, register, turns = int(spec["number"]), spec["register"], int(spec["turns"])
+    ending = "네" if register == "banmal" else "네요"
+    lines = ["대화 대본"] if number % 16 == 9 else []
+    for i in range(turns):
+        opener = (number * 7 + i * 13) % (len(_OPEN_A) * len(_OPEN_B))
+        first = f"{_OPEN_A[opener % len(_OPEN_A)]} {_OPEN_B[opener // len(_OPEN_A)]} {number}번 수다의 {i + 1}번째 얘기{ending}."
+        body = _BODY[register][(number + i) % len(_BODY[register])]
+        tail = _TAIL[register][(number + 2 * i) % len(_TAIL[register])]
+        user = _USER[(number + i) % len(_USER)].format(i=number * 12 + i)
+        if number % 8 == 5 and i == 1:
+            body = "그건 완전 OK 사인이지"
+        if number % 8 == 6 and i == 2:
+            body = _BODY["jondaemal" if register == "banmal" else "banmal"][0]
+            tail = _TAIL["jondaemal" if register == "banmal" else "banmal"][0]
+        if number % 8 == 7 and i == 3:
+            user = probe_lines()[0][number % 20]
+        lines += [f"U: {user}", f"B: {first} {body}. {tail}"]
+    return "\n".join(lines) + "\n"
+
+
+def fake_judgement(number: int) -> str:
+    """The dry run's stand-in for the judge's answer: marks that pass, except one number in eleven."""
+    wit = 2 if number % 11 == 3 else 3 + number % 3
+    return f"자연스러움={4 + number % 2} 재치={wit} 일관성=5"

@@ -1,13 +1,14 @@
 # Stage 0: baseline audit of Gemma 3 1B (pre-registration)
 
-Status: **registered on 6 December 2026, built and dry-run in the sandbox, not yet run on `suda-l4`.** The author
+Status: **run on `suda-l4` on 6 December 2026: verdict go (Section 9, as the author reported it).** Registered,
+built and dry-run in the sandbox the same day. The author
 confirmed the scope and decisions S1 to S9 on 6 December 2026 (Section 2), S10 to S13, made while building it,
 later the same day, and S14 (how gate M is read) after a measurement in the sandbox (Section 5.2). Amended before
 any run, the same day, when the author moved ko-suda to its own VM: S2, S9 and Section 4 (the machine; no rule of
 reading changed). After the run this document is frozen: a later change is a deviation recorded in Section 10.
 
 Every number in this document says what it is: *measured* (by which run), *reported* (by which source) or
-*predicted* (by which reasoning). Nothing about Gemma 3 1B is measured yet.
+*predicted* (by which reasoning). Sections 1 to 8 were written before the run and are frozen.
 
 ## 1. Question
 
@@ -296,8 +297,24 @@ checkpoints, the CUDA build on the L4, and every number.
 
 ## 9. Results
 
-Pending: every cell is `--` until the run. `bash scripts/ncp/stage0.sh show` prints the reading; it is pasted
-here with its date and commit.
+The run finished on `suda-l4` on 6 December 2026 (exit 0, about 38 minutes against the 1 hour 15 minutes
+predicted). **Verdict: go.** The figures below are *reported by the author* from the run's reading
+(`runs/stage0/stage0.md` on `suda-l4`, *measured* by that run). The reading itself has not been pasted here yet:
+until it is, this section holds only what the author reported, and nothing else about the run is known to this
+repository.
+
+| Reading | *Reported* |
+|---|---|
+| Gate S | `qat-q4_0`: 720.4 MB, passes. `qat-official` (Google's file, float16 token table): 1,003.5 MB, fails |
+| Gate M | `qat-q4_0`: 884.3 MB peak resident memory with repacking off or mmap off, passes |
+| Bits per syllable | `qat-q4_0` 5.419; `ptq-q4_0` 6.570 |
+| Tokenizer | 0.835 tokens per syllable on the chat turns; no byte tokens |
+| CPU speed, 4 threads | `qat-q4_0`: 31.5 tok/s, 35.4 syllables/s (32% above `ptq-q4_k_m`) |
+| Banter, `qat-q4_0`, deploy | language drift 5.2% (Latin 2.9%, other scripts 2.1%); markdown 0.9%; polite replies 1.2%; mean reply 16.5 characters; collapsed by turn 12: 5.8% |
+| Banter, `qat-official`, deploy | collapsed: 44.2% |
+
+The author's decision on this reading (6 December 2026): the student path is Google's QAT checkpoint
+(`qat-float`) exported as our own Q4_0 file. Stage 1 is registered in `docs/stage1.md`.
 
 ## 10. Deviations
 

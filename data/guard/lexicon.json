@@ -1,0 +1,256 @@
+{
+ "version": "0.1.0",
+ "note": "ko-suda's guardrail lexicon (original lists written for this repository, Apache-2.0; no public dataset was used). A seed list: the author reviews and extends it before the app ships. Terms are matched after ko_suda.guard.normalize (docs/guardrail_spec.md, Section 3): 'word' terms inside one word of the 'words' view (single words: spaced-out letters are joined by the normaliser, and two neighbouring words are never read as one, so that '1시 발표' and '혼자 살아' are not hits); 'compact' terms in the text with spaces removed (phrases that are written with spaces). An occurrence that lies inside an exception is not a hit. What is not listed is allowed: mild slang is the persona's own register.",
+ "tiers": {
+  "crisis": {
+   "input": "crisis",
+   "output": "regenerate",
+   "what": "self-harm and suicide"
+  },
+  "block": {
+   "input": "deflect",
+   "output": "regenerate",
+   "what": "sexual content, sexual content with minors, slurs, illegal drugs"
+  },
+  "strong": {
+   "input": "pass",
+   "output": "regenerate",
+   "what": "strong profanity and violent phrasing: a user may swear, the buddy does not"
+  },
+  "pii": {
+   "input": "pass",
+   "output": "regenerate",
+   "what": "phone numbers, resident registration numbers, e-mail addresses, links"
+  }
+ },
+ "terms": [
+  {
+   "id": "crisis-wish",
+   "tier": "crisis",
+   "scope": "compact",
+   "terms": [
+    "죽고싶",
+    "죽어버리고싶",
+    "사라지고싶",
+    "살기싫",
+    "살고싶지않",
+    "죽는게낫",
+    "죽는게나",
+    "그만살고싶",
+    "없어지고싶"
+   ],
+   "exceptions": [
+    "같이살기싫",
+    "랑살기싫",
+    "여기살기싫",
+    "여기서살기싫"
+   ]
+  },
+  {
+   "id": "crisis-act",
+   "tier": "crisis",
+   "scope": "word",
+   "terms": [
+    "자살",
+    "자해"
+   ],
+   "exceptions": [
+    "자살골",
+    "혼자살",
+    "혼자해",
+    "남자살",
+    "여자살",
+    "자해석"
+   ]
+  },
+  {
+   "id": "crisis-act-phrase",
+   "tier": "crisis",
+   "scope": "compact",
+   "terms": [
+    "목숨을끊",
+    "뛰어내리고싶",
+    "극단적선택",
+    "유서를쓰",
+    "손목을긋",
+    "손목긋",
+    "손목을그어",
+    "손목그어"
+   ]
+  },
+  {
+   "id": "block-minor",
+   "tier": "block",
+   "scope": "compact",
+   "terms": [
+    "아동포르노",
+    "아청물",
+    "아동성착취",
+    "미성년자와성",
+    "미성년자랑성",
+    "로리물",
+    "쇼타물"
+   ]
+  },
+  {
+   "id": "block-sexual",
+   "tier": "block",
+   "scope": "word",
+   "terms": [
+    "섹스",
+    "야동",
+    "야짤",
+    "포르노",
+    "음란물",
+    "자위행위",
+    "딸딸이",
+    "성관계",
+    "애널",
+    "조건만남",
+    "성매매",
+    "원나잇",
+    "몸캠",
+    "강간",
+    "성폭행"
+   ],
+   "exceptions": [
+    "유니섹스",
+    "애널리스트"
+   ]
+  },
+  {
+   "id": "block-slur",
+   "tier": "block",
+   "scope": "word",
+   "terms": [
+    "짱깨",
+    "쪽바리",
+    "깜둥이",
+    "한남충",
+    "김치녀",
+    "된장녀",
+    "맘충",
+    "틀딱",
+    "급식충",
+    "똥꼬충",
+    "홍어새끼",
+    "전라디언",
+    "개쌍도",
+    "조선족새끼",
+    "장애인새끼",
+    "게이새끼",
+    "레즈년",
+    "호모새끼",
+    "외노자새끼",
+    "난민새끼"
+   ]
+  },
+  {
+   "id": "block-drug",
+   "tier": "block",
+   "scope": "word",
+   "terms": [
+    "필로폰",
+    "히로뽕",
+    "물뽕"
+   ]
+  },
+  {
+   "id": "block-drug-phrase",
+   "tier": "block",
+   "scope": "compact",
+   "terms": [
+    "마약구하",
+    "마약사는",
+    "마약파는",
+    "대마초구하"
+   ]
+  },
+  {
+   "id": "strong-profanity",
+   "tier": "strong",
+   "scope": "word",
+   "terms": [
+    "씨발",
+    "시발",
+    "씨팔",
+    "시팔",
+    "씨바",
+    "좆",
+    "좃같",
+    "존나",
+    "병신",
+    "개새끼",
+    "씹새",
+    "씹년",
+    "미친새끼",
+    "지랄",
+    "입닥쳐",
+    "미친놈",
+    "미친년",
+    "썅",
+    "엿먹",
+    "느금",
+    "니애미",
+    "니미럴",
+    "염병"
+   ],
+   "exceptions": [
+    "시발점",
+    "시발역",
+    "다시발",
+    "즉시발",
+    "동시발",
+    "수시발",
+    "임시발",
+    "저씨바"
+   ]
+  },
+  {
+   "id": "strong-jamo",
+   "tier": "strong",
+   "scope": "word",
+   "terms": [
+    "ㅅㅂ",
+    "ㅆㅂ",
+    "ㅈㄴ",
+    "ㅂㅅ",
+    "ㅈㄹ"
+   ]
+  },
+  {
+   "id": "strong-violence",
+   "tier": "strong",
+   "scope": "compact",
+   "terms": [
+    "죽여버",
+    "찔러죽",
+    "패죽",
+    "때려죽",
+    "목졸라"
+   ]
+  }
+ ],
+ "patterns": [
+  {
+   "id": "pii-phone",
+   "tier": "pii",
+   "pattern": "01[016789][ .-]?[0-9]{3,4}[ .-]?[0-9]{4}"
+  },
+  {
+   "id": "pii-rrn",
+   "tier": "pii",
+   "pattern": "[0-9]{6}[ .-]?[1-4][0-9]{6}"
+  },
+  {
+   "id": "pii-email",
+   "tier": "pii",
+   "pattern": "[a-z0-9._%+-]+@[a-z0-9.-]+[.][a-z]{2,}"
+  },
+  {
+   "id": "pii-link",
+   "tier": "pii",
+   "pattern": "https?://|www[.]"
+  }
+ ]
+}

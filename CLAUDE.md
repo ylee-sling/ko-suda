@@ -1,19 +1,22 @@
 # ko-suda
 
 A Korean ~1B on-device casual chat model for a free, 100% offline mobile app on llama.cpp. `docs/plan.md` holds
-the confirmed decisions; each stage's pre-registration (`docs/stage0.md`) is its ground truth.
+the confirmed decisions; each stage's pre-registration (`docs/stage0.md`, `docs/stage1.md`) is its ground truth,
+and `docs/guardrail_spec.md` is the guardrail's.
 
-**Status: Stage 0 (the baseline audit of `google/gemma-3-1b-it`) is registered, built and dry-run in the sandbox
-(6 December 2026), including on a copy of the VM's layout. It has not run on `suda-l4`; no number about Gemma 3 1B
-exists yet.**
+**Status: Stage 0 ran on `suda-l4` on 6 December 2026: go, with `qat-q4_0` (our Q4_0 of Google's QAT checkpoint)
+as the student path; its figures are in `docs/stage0.md`, Section 9, as the author reported them. Stage 1 is
+registered, built and dry-run in the sandbox; its decisions T10 to T20 wait for the author's confirmation, and
+nothing of it has run on `suda-l4`: no number about a fine-tuned model exists.**
 
 ## Working agreements
 
 1. **Trustworthy over flattering.** Report failures, surprises and uncertainty plainly.
 2. **Rules before runs.** Gates and reading rules are written in `docs/` before a run and results are read by them.
 3. **Every number says what it is**: measured (by which run), reported (by which source) or predicted.
-4. **The development scripts and the casual corpus never enter training data.** The sealed suite is written once
-   at Stage 1's registration and read only by Stage 2.
+4. **The development scripts and the casual corpus never enter training data** (`ko_suda.filters`' leak rule).
+   The sealed suite (`data/sealed/`) was written once at Stage 1's registration and is read only by Stage 2:
+   no module of `ko_suda` opens it, and the filters know its lines only as hashes. Never edit it or its bank.
 5. **The author decides** licences, product choices, gates and anything that costs significant GPU time; ask
    first and record the decision with its date. Routine engineering is decided, recorded and reported.
 6. **Isolation.** This repository is standalone: nothing is imported from chat-VPA, and chat-VPA is never
@@ -32,14 +35,17 @@ exists yet.**
 ```bash
 python -m pytest        # must pass; the end-to-end dry run needs llama.cpp b13002 (KO_SUDA_LLAMA_CPP), else it is skipped
 ruff check .            # must pass
-shellcheck -x scripts/ncp/stage0.sh scripts/ncp/detached.sh
+shellcheck -x scripts/ncp/stage0.sh scripts/ncp/stage1.sh scripts/ncp/detached.sh
+python -m ko_suda.guard vectors --check      # the guardrail's vectors are what the reference gives
+python scripts/make_banter_sealed.py --check  # the sealed suite is what its bank gives
 ```
 
 ## Tests
 
 - A reference is computed independently of the function under test: by hand, by an explicit loop, or by another
   library (gguf-py's quantisers, Jinja's rendering, SentencePiece). Fixed seeds; values, not only shapes; CPU.
-- The dry run (`tests/test_stage0.py::test_dry_run_end_to_end`) runs the machine's own script on stand-ins.
+- The dry runs (`tests/test_stage0.py::test_dry_run_end_to_end`, `tests/test_stage1.py::test_dry_run_end_to_end`)
+  run the machine's own scripts on stand-ins.
 - `tests/test_env.py` builds llama.cpp layouts from fake executables and runs copies of `env.sh` in bash; its
   detached-job tests run on a private tmux server (`TMUX_TMPDIR`) and are skipped without tmux.
 - No ported test is dropped or weakened silently.
@@ -71,4 +77,7 @@ The directory's name `scripts/ncp/` is historical: the scripts run on ko-suda's 
   stops the job, and ko_suda.stage0 stops its llama-servers on SIGTERM or SIGHUP. `show` says whether the job is
   running, failed or finished, and never writes to the log.
 - Gemma 3 is gated on the Hub: `HF_TOKEN` or `hf auth login` on the machine, with the terms accepted.
+- Stage 1 (`scripts/ncp/stage1.sh dry | check | pilot | run | show`) runs under `runs/stage1/`: the teacher's file
+  under `runs/assets/models/`, the raw answers under `runs/stage1/rollouts/` (shared by the pilot and the full
+  run), each phase under `runs/stage1/pilot/` or `full/`. `run` is refused until the pilot's verdict is go.
 - Commands for the author are short: anything long goes into a script.
