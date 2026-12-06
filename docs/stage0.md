@@ -1,9 +1,9 @@
 # Stage 0: baseline audit of Gemma 3 1B (pre-registration)
 
 Status: **registered on 6 December 2026, built and dry-run in the sandbox, not yet run on the server.** The author
-confirmed the scope and decisions S1 to S9 on 6 December 2026 (Section 2). Decisions S10 to S13 were made while
-building it and are his to veto before the run. After the run this document is frozen: a later change is a
-deviation recorded in Section 10.
+confirmed the scope and decisions S1 to S9 on 6 December 2026 (Section 2), and S10 to S13, made while building
+it, later the same day. After the run this document is frozen: a later change is a deviation recorded in
+Section 10.
 
 Every number in this document says what it is: *measured* (by which run), *reported* (by which source) or
 *predicted* (by which reasoning). Nothing about Gemma 3 1B is measured yet.
@@ -42,7 +42,7 @@ Confirmed by the author on 6 December 2026:
 | S8 | A 200-script sealed suite is reserved for Stage 2's blind evaluation. It is not written, read or run in Stage 0 (Section 7). |
 | S9 | Repository: Apache-2.0; ported chat-VPA modules relicensed by their copyright holder (`docs/provenance.md`). Everything runs under `~/ko-suda/runs/`; chat-VPA is never written. `nvidia-smi` and `tmux ls` are checked before any GPU run. |
 
-Made while building (veto before the run; each is one line of code or data):
+Made while building, and confirmed by the author on 6 December 2026 as written:
 
 | | Decision | Why |
 |---|---|---|
