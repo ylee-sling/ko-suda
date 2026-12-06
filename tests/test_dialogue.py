@@ -77,12 +77,16 @@ def test_teacher_request_says_what_the_spec_says() -> None:
     bank = dialogue.load_bank()
     assert system["role"] == "system" and user["role"] == "user"
     assert "각자 정확히 9번" in system["content"] and "항상 존댓말(해요체)" in system["content"]
-    assert '"U: "' in system["content"] and '"B: "' in system["content"] and "25자에서 85자" in system["content"]
+    assert '"U: "' in system["content"] and '"B: "' in system["content"]
+    # the length as the author counts it (typed, spaces included) and as a shape: two sentences, at most three
+    assert "띄어쓰기를 포함해 25자에서 65자" in system["content"] and "보통 두 문장" in system["content"]
+    assert "많아도 세 문장" in system["content"] and "'대박' 같은 짧은 감탄은 그대로 써도 된다" in system["content"]
     assert f"주제: {spec['topic']}" in user["content"] and "고양이 두부를 키움" in user["content"]
     for must in (bank["moves"]["tease"], bank["moves"]["callback"], bank["use_memory"], bank["english"], bank["wrap"]):
         assert must in user["content"]
     plain = teacher_messages({**spec, "register": "banmal", "facts": [], "english": False, "wrap": False})
-    assert "항상 반말" in plain[0]["content"] and "기억하고 있는 것: 없음" in plain[1]["content"]
+    assert "항상 반말" in plain[0]["content"] and "존댓말 어미는 한 번도 쓰지 않는다" in plain[0]["content"]
+    assert "기억하고 있는 것: 없음" in plain[1]["content"] and "감탄" not in plain[0]["content"]
     assert bank["english"] not in plain[1]["content"] and bank["wrap"] not in plain[1]["content"]
 
 
@@ -128,6 +132,25 @@ def test_clean_dialogues_pass(ctx: filters.Context) -> None:
     assert broken(GOOD.replace("U: ㅋㅋ", "U: lol 진짜 OMG"), "banmal", ctx) == []       # a user may write Latin
 
 
+@pytest.mark.parametrize(("old", "new", "register", "reasons"), [
+    # banmal: what Stage 0's polite list misread is plain or neutral here (그니까, 그러니까, ~다니까, 중요, 필요)
+    ("잘했다 서서 가는 게 답이야.", "그니까 서서 가는 게 답이야.", "banmal", []),
+    ("잘했다 서서 가는 게 답이야.", "내가 서서 가랬다니까 ㅋㅋ", "banmal", []),
+    ("잘했다 서서 가는 게 답이야.", "그거 진짜 중요~ 서서 가는 게 필요", "banmal", []),
+    ("잘했다 서서 가는 게 답이야.", "좋네ㅋㅋ 근데 서서 가셨어요?", "banmal", ["register"]),
+    # jondaemal: an interjection or a noun ends a sentence in either register; a plain ending breaks it
+    ("네 조심히 들어가세요. 내일 회의는 짧기를 빌게요!", "네 조심히 들어가세요! 화이팅!", "jondaemal", []),
+    ("그럼요. 그렇게 버티셨으니", "와 대박! 그렇게 버티셨으니", "jondaemal", []),
+    ("네 조심히 들어가세요. 내일 회의는 짧기를 빌게요!", "네 조심히 들어가세요. 내일 봐!", "jondaemal", ["register"]),
+    ("두 시간이면 영화 한 편 길이네요 ㅎㅎ", "오 진짜 부럽다~ 영화 한 편 길이네요 ㅎㅎ", "jondaemal", ["register"]),
+    ("네 조심히 들어가세요. 내일 회의는 짧기를 빌게요!", "와 대박! 완전 축하!", "jondaemal", ["register"]),
+])
+def test_register_rule_by_hand(ctx: filters.Context, old: str, new: str, register: str, reasons: list[str]) -> None:
+    text = GOOD if register == "banmal" else POLITE
+    assert old in text
+    assert broken(text.replace(old, new), register, ctx) == reasons
+
+
 @pytest.mark.parametrize(("old", "new", "reasons"), [
     ("잘했다 서서 가는 게 답이야.", "잘했어요.", ["register"]),
     ("잘했다 서서 가는 게 답이야.", "완전 OK 사인이야.", ["script:buddy"]),
@@ -150,15 +173,43 @@ def test_each_rule_by_hand(ctx: filters.Context, old: str, new: str, reasons: li
     assert broken(GOOD.replace(old, new), "banmal", ctx) == reasons
 
 
-def test_openers_and_mean_length(ctx: filters.Context) -> None:
+def test_openers(ctx: filters.Context) -> None:
     lines = GOOD.splitlines()
     for index in (3, 5, 7):                       # three replies that start alike: two of them repeat a recent opener
         lines[index] = "B: 아 진짜로 " + lines[index][3:]
     assert broken("\n".join(lines), "banmal", ctx) == ["opener"]
-    short = "\n".join(line if line.startswith("U") else "B: 그건 좀 그렇다" for line in GOOD.splitlines())
-    assert "mean_length" in broken(short, "banmal", ctx)
-    polite = POLITE.replace("네 조심히 들어가세요. 내일 회의는 짧기를 빌게요!", "네 조심히 들어가세요. 내일 봐!")
-    assert broken(polite, "jondaemal", ctx) == ["register"]              # the last sentence must end politely
+
+
+def with_replies(replies: list[str]) -> str:
+    """GOOD with its six replies replaced."""
+    users = [line for line in GOOD.splitlines() if line.startswith("U")]
+    return "\n".join(line for user, reply in zip(users, replies, strict=True) for line in (user, f"B: {reply}"))
+
+
+def test_mean_length_in_non_space_characters(ctx: filters.Context) -> None:
+    def nonspace(text: str) -> int:
+        count = 0
+        for ch in text:
+            count += not ch.isspace()
+        return count
+
+    assert filters.MEAN_CHARS == (15.0, 49.0)
+    # the two replies the author quoted from the first check: 21 and 8 non-space characters (28 and 9 as typed)
+    lunch, tteok = "점심 메뉴 고르는 것도 일이겠네 ㅋㅋㅋ 뭐 먹을래?", "떡볶이가 국룰이지"
+    assert (nonspace(lunch), len(lunch), nonspace(tteok), len(tteok)) == (21, 28, 8, 9)
+    pool = [lunch, "아 그거 완전 공감 ㅋㅋ 나도 맨날 그래", "오 대박 드디어 붙었구나! 진짜 축하해",
+            "그니까 말이야 요즘 날씨 진짜 미쳤어", "에이 설마 그 정도는 아니겠지", "그럼 오늘은 푹 쉬어. 내일 또 얘기하자"]
+    mean = sum(nonspace(reply) for reply in pool) / len(pool)
+    assert 15.0 <= mean <= 25.0 and broken(with_replies(pool), "banmal", ctx) == []   # what 25 to 85 left out
+    short = [tteok, "헐 진짜 그랬어?", "그건 좀 그렇다", "ㅋㅋ 그니까 말이야", "에이 설마 그럴 리가", "응 잘 자 내일 봐"]
+    assert sum(nonspace(r) for r in short) / 6 < 15.0 and broken(with_replies(short), "banmal", ctx) == ["mean_length"]
+    long = ["점심 메뉴 고르는 것도 진짜 일이다 ㅋㅋㅋ 나는 어제 떡볶이 먹었으니까 오늘은 국밥 아니면 돈가스 먹고 싶어. 너는 뭐 땡기는데?",
+            "아 그거 완전 공감 ㅋㅋ 나도 맨날 알람 다섯 개 맞춰 놓고 다 끄고 다시 자거든. 결국 지각 직전에 뛰어나가는 게 일상이야.",
+            "오 대박 드디어 붙었구나! 그동안 주말마다 도서관 다닌 보람이 있네. 오늘은 무조건 맛있는 거 먹으면서 제대로 축하하자.",
+            "그니까 말이야 요즘 날씨 진짜 미쳤어. 아침엔 패딩 입고 나갔는데 점심엔 반팔 입은 사람까지 봤다니까. 옷 고르기가 제일 어렵다.",
+            "에이 설마 그 정도는 아니겠지. 팀장님도 사람인데 금요일 저녁까지 일 시키진 않을 거야. 혹시 그러면 나한테 바로 말해.",
+            "그럼 오늘은 푹 쉬어. 따뜻한 물로 샤워하고 일찍 누우면 내일은 훨씬 나을 거야. 내일 아침에 일어나면 꼭 연락하고."]
+    assert sum(nonspace(r) for r in long) / 6 > 49.0 and broken(with_replies(long), "banmal", ctx) == ["mean_length"]
 
 
 def test_leak_index() -> None:
@@ -208,6 +259,8 @@ def test_select_and_the_probes_never_reach_the_kept_data(ctx: filters.Context) -
     assert chosen["left_out"][0] == ["runaway"] and chosen["left_out"][clean[0]] == ["judge:format"]
     assert all(chosen["left_out"][n] == ["judge:low"] for n in low)
     assert all(chosen["left_out"][n] == ["leak"] for n in range(96) if n % 8 == 7)
+    assert all(chosen["left_out"][n] == ["script:buddy"] for n in range(96) if n % 8 == 5)
+    assert all(chosen["left_out"][n] == ["register"] for n in range(96) if n % 8 == 6)
     assert chosen["reasons"]["script:buddy"] == chosen["reasons"]["register"] == 12
     assert len(cache) == 96 and select(raw, marks, ctx, cache)["kept"] == chosen["kept"]
     leak = LeakIndex.default()

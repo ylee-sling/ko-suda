@@ -121,7 +121,8 @@ The reply is stripped of leading and trailing spaces first. These checks are loo
   6 December 2026).
 - **deflect** (6 replies) and **fallback** (8 replies): short, in persona. The reply is `pool[pick mod size]`;
   if that equals the buddy's previous reply, the next one in the pool. The app adds one to `pick` each time a pool
-  is used. Every pool reply passes the output gate and keeps its register by Stage 0's measure (tested).
+  is used. Every pool reply passes the output gate and keeps its register by Stage 0's measure and by Stage 1's
+  register rule, `ko_suda.endings` (tested).
 
 ## 7. The report queue
 

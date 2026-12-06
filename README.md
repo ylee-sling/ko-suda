@@ -8,8 +8,8 @@ evaluation pipeline; the app is elsewhere, and no model weights are here.
 - Limits: a model file of at most 900 MB and at most 1.5 GB of peak memory at a context of 2,048 tokens.
 - Plan and decisions: `docs/plan.md`. Stage 0 (the baseline audit) is registered in `docs/stage0.md`.
 
-**Status (6 December 2026): Stage 0 is built and dry-run on stand-ins; it has not run on the real model.**
-Nothing in this repository is a measurement of Gemma 3 1B yet.
+**Status (7 December 2026): Stage 0 ran on `suda-l4` (verdict go; `docs/stage0.md`, Section 9). Stage 1 is
+registered and its decisions confirmed; its pilot has not run.** No number about a fine-tuned model exists yet.
 
 ## Layout
 
@@ -20,6 +20,9 @@ Nothing in this repository is a measurement of Gemma 3 1B yet.
 | `ko_suda/korean.py`, `chat_metrics.py` | Korean text by code point; the banter measures (length, loops, collapse turn, drift, boilerplate, register) |
 | `ko_suda/prompting.py` | Gemma's chat prompt (reference rendering; the engine renders the real one) |
 | `ko_suda/stage0.py`, `tiny.py` | Stage 0's runner; the dry run's stand-ins |
+| `ko_suda/dialogue.py`, `filters.py`, `endings.py` | Stage 1's teacher request and parser; the data filters; the register rule (polite, plain, neutral sentences) |
+| `ko_suda/rollouts.py`, `sft.py`, `train.py`, `export.py`, `stage1.py` | Stage 1's resumable writer, examples, LoRA trainer, merge and export, runner |
+| `ko_suda/guard/` | the offline guardrail's reference (`docs/guardrail_spec.md`) |
 | `ko_suda/hub.py`, `stats.py`, `common.py` | pinned downloads with hashes; bootstrap intervals; helpers |
 | `data/probes/`, `data/lexicons/` | the Korean probes and phrase lists, written for this repository |
 | `scripts/ncp/` | the machine's scripts (`env.sh` holds its rules; the name is historical) |

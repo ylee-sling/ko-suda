@@ -6,8 +6,10 @@ and `docs/guardrail_spec.md` is the guardrail's.
 
 **Status: Stage 0 ran on `suda-l4` on 6 December 2026: go, with `qat-q4_0` (our Q4_0 of Google's QAT checkpoint)
 as the student path; its figures are in `docs/stage0.md`, Section 9, as the author reported them. Stage 1 is
-registered, built and dry-run in the sandbox; its decisions T10 to T20 wait for the author's confirmation, and
-nothing of it has run on `suda-l4`: no number about a fine-tuned model exists.**
+registered, built and dry-run in the sandbox; the author confirmed T10 to T20 on 7 December 2026 after its first
+`check` on `suda-l4`, with the length band, the register rule (`ko_suda.endings`), G5, G6 and the teacher's request
+amended before the pilot (`docs/stage1.md`, Section 2a). The pilot has not run: no number about a fine-tuned model
+exists.**
 
 ## Working agreements
 

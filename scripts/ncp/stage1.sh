@@ -12,8 +12,9 @@
 #   bash scripts/ncp/stage1.sh check   in the foreground: Stage 0's reading and files, the builds, torch on the L4,
 #                                      the teacher's repository and licence tag, free space; then the teacher is
 #                                      downloaded (14.4 GB the first time) and benchmarked on the L4 for a few
-#                                      minutes: its GPU memory with every slot loaded, its tokens per second, and
-#                                      how many of 32 dialogues parse and pass the filters. Paste its output back
+#                                      minutes, every time check runs: its GPU memory with every slot loaded, its
+#                                      tokens per second, how many of 32 dialogues parse and pass the filters, and
+#                                      what the filters saw (lengths, registers, openers). Paste its output back
 #   bash scripts/ncp/stage1.sh pilot   the pilot detached in tmux (session ko-suda-s1): its output in
 #                                      runs/stage1/pilot/stage1.log, its exit code in stage1.exit
 #   bash scripts/ncp/stage1.sh run     the full run, detached; refused unless the pilot's verdict is go
@@ -22,7 +23,8 @@
 #   bash scripts/ncp/stage1.sh fg      a phase in the foreground (what the tmux session executes; PHASE)
 #
 # The parts (PARTS), in this order, each skipped once done; gen resumes from the chunks it has written:
-#   teacher  the teacher's file and its benchmark (done by check; skipped then)
+#   teacher  the teacher's file and its benchmark (done by check; run again only if the request or the rules
+#            changed since)
 #   gen      dialogues in batches, filtered and judged, until the phase's number is kept (pilot 6,000; full 24,000)
 #            or its time budget (pilot 10 h; full 36 h of writing) is spent
 #   build    the training examples, and the check that the engine tokenises the same prompts
@@ -155,8 +157,8 @@ check() {
   check_quiet
   pin_backend
   echo "--- teacher"
-  ( online; part teacher ) || die "the teacher is not ready (above)"
-  log "ready: bash scripts/ncp/stage1.sh pilot   (after the author has confirmed docs/stage1.md's decisions)"
+  ( online; part teacher --bench ) || die "the teacher is not ready (above)"
+  log "ready: bash scripts/ncp/stage1.sh pilot   (once the author has read this benchmark)"
 }
 
 case "$ACTION" in

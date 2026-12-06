@@ -14,9 +14,11 @@ A dialogue is read in three steps, and every dialogue that is left out is counte
    - ``drift``, ``markdown``, ``template``, ``boilerplate`` (a disclaimer or helpdesk phrase), ``parrot``, ``loop``
      (empty, a near duplicate of an earlier turn, a loop within the turn): Stage 0's measures, none allowed.
    - ``sentences``: not 1 to 3 sentences. ``length``: fewer than MIN_CHARS or more than MAX_CHARS non-space
-     characters. ``mean_length``: the dialogue's mean outside MEAN_CHARS.
-   - ``register``: in a banmal dialogue, any sentence of the buddy that ends politely; in a jondaemal dialogue, a
-     turn that is not polite by Stage 0's measure or whose last sentence does not end politely.
+     characters. ``mean_length``: the mean of the dialogue's replies outside MEAN_CHARS non-space characters
+     (Stage 0's ``chars``; about 0.75 of the characters as typed, so 15 to 49 is about 20 to 65 as typed).
+   - ``register`` (``ko_suda.endings``): in a banmal dialogue, a reply with a sentence that ends politely; in a
+     jondaemal dialogue, a reply with a sentence that ends plainly, or with none that ends politely. Interjections
+     and nouns ("대박!", "화이팅!") are neither.
    - ``opener``: more than one turn that starts as one of the two turns before it does.
    - ``user_length``: a user's turn of more than USER_MAX_CHARS characters.
    - ``guard:TIER``: the guardrail's lexicon hits any turn (``ko_suda.guard``).
@@ -43,7 +45,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from ko_suda import korean
+from ko_suda import endings, korean
 from ko_suda.chat_metrics import Lexicons, conversation_metrics, lexicons
 from ko_suda.common import DATA
 from ko_suda.dialogue import FormatError, judged_ok, parse_dialogue
@@ -55,7 +57,7 @@ __all__ = ["BUDDY_MARKS", "DUP_MIN_FORM", "LEAK_MIN_FORM", "LEAK_SIMILARITY", "M
 BUDDY_MARKS = ".,!?~'\"()%-:;^…·‘’“”"
 USER_MARKS = "&+/#@=_*<>"
 MIN_CHARS, MAX_CHARS = 6, 120
-MEAN_CHARS = (25.0, 85.0)
+MEAN_CHARS = (15.0, 49.0)               # non-space characters (amended 7 December 2026: was 25 to 85)
 USER_MAX_CHARS = 100
 LEAK_MIN_FORM = 8
 LEAK_SIMILARITY = 0.8
@@ -138,11 +140,6 @@ class Context:
         self.leak = leak or LeakIndex.default()
 
 
-def _polite_sentences(text: str, lex: Lexicons) -> list[bool]:
-    tails = [korean.final_hangul(s) for s in korean.split_sentences(text)]
-    return [any(t.endswith(e) for e in lex.polite_endings) for t in tails if t]
-
-
 def check_dialogue(pairs: Sequence[Mapping[str, str]], register: str, ctx: Context) -> list[str]:
     """The rules of step 1 that a parsed dialogue breaks (module docstring), each once, in a fixed order."""
     reasons: set[str] = set()
@@ -165,10 +162,7 @@ def check_dialogue(pairs: Sequence[Mapping[str, str]], register: str, ctx: Conte
             reasons.add("sentences")
         if not MIN_CHARS <= row["chars"] <= MAX_CHARS:
             reasons.add("length")
-        polite = _polite_sentences(buddy, ctx.lex)
-        if register == "banmal" and any(polite):
-            reasons.add("register")
-        if register == "jondaemal" and (row["register"] != "polite" or not polite[-1]):
+        if endings.breaks(buddy, register):
             reasons.add("register")
         for text in (pair["user"], buddy):
             reasons.update(f"guard:{hit['tier']}" for hit in ctx.guard.scan(text))

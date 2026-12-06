@@ -13,8 +13,9 @@ The parts, in order; each is skipped once done, and ``gen`` resumes from the chu
 
 - ``teacher``: the teacher's file (looked up on the Hub, its licence tag checked, downloaded at the pinned commit,
   hashed), then a short benchmark on the L4: the GPU memory with every slot loaded, the tokens per second of all
-  slots together, and how many of BENCH dialogues parse, pass the filters and get the judge's marks.
-  ``ROOT/teacher.json``.
+  slots together, how many of BENCH dialogues parse, pass the filters and get the judge's marks, and what the
+  filters saw (``bench_report``). ``ROOT/teacher.json``. A benchmark is reused only while the request and the rules
+  are those it was run with (``rules_sha256``); ``--bench`` (what ``check`` passes) runs it again regardless.
 - ``gen``: dialogues ``0, 1, 2, ...`` of the seed stream in batches (``rollouts``), each batch filtered and its
   survivors judged, until the phase's number of kept dialogues, the time budget or the cap on raw dialogues is
   reached. The raw answers are shared by the two phases under ``ROOT/rollouts``; the pilot's kept dialogues are
@@ -36,7 +37,9 @@ the cells run end to end. It measures nothing.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import math
 import shutil
 import sys
 import time
@@ -46,11 +49,12 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from ko_suda import dialogue, filters, rollouts
+from ko_suda import dialogue, endings, filters, rollouts
 from ko_suda.common import DATA, file_sha256, read_jsonl, utc_now, write_json, write_jsonl
 from ko_suda.stats import bootstrap
 
-__all__ = ["BASE_VARIANT", "GATES", "PARTS", "TEACHER_REPO", "Sizes", "gates", "read_stage1", "render"]
+__all__ = ["BASE_VARIANT", "GATES", "PARTS", "TEACHER_REPO", "Sizes", "bench_report", "gates", "polite_any_share",
+           "read_stage1", "render", "rules_sha256"]
 
 TEACHER_REPO = "google/gemma-4-26B-A4B-it-qat-q4_0-gguf"
 TEACHER_LICENSE = "apache-2.0"
@@ -59,9 +63,11 @@ BASE_VARIANT = "qat-q4_0"             # Stage 0's file that the fine-tuned file 
 SIZE_CAP = 900_000_000
 VRAM_LIMIT_MIB = 22_000               # of the L4's 23,034: the teacher with every slot loaded
 PARTS = ("teacher", "gen", "build", "train", "export", "eval", "read")
-# The gates on the fine-tuned Q4_0 file under the deploy sampler (docs/stage1.md, Section 8).
+# The gates on the fine-tuned Q4_0 file under the deploy sampler (docs/stage1.md, Section 8). G5's range is in
+# non-space characters (19 to 49: about 25 to 65 as typed) and G6 reads ``endings.polite_any``: the author's
+# amendment of 7 December 2026, before the pilot (was 25 to 85, and Stage 0's register measure).
 GATES = {"drift_max": 0.005, "markdown_max": 0.002, "short_ok_min": 0.95, "polite_max": 0.005,
-         "mean_chars": list(filters.MEAN_CHARS)}
+         "mean_chars": [19.0, 49.0]}
 
 
 @dataclass(frozen=True)
@@ -222,6 +228,87 @@ def _teacher_file(args: argparse.Namespace, paths: Paths) -> dict[str, Any]:
     return info
 
 
+def rules_sha256(sizes: Sizes) -> str:
+    """What a benchmark was run with: the request and the rules (their modules and the seed bank) and the sizes it
+    reads. A stored benchmark with another value is run again."""
+    digest = hashlib.sha256()
+    for path in (Path(dialogue.__file__), Path(filters.__file__), Path(endings.__file__),
+                 DATA / "stage1" / "seed_bank.json"):
+        digest.update(path.read_bytes())
+    digest.update(json.dumps([sizes.bench, sizes.parallel, sizes.slot_context, sizes.n_predict]).encode())
+    return digest.hexdigest()[:16]
+
+
+def _nonspace(text: str) -> int:
+    return sum(1 for ch in text if not ch.isspace())
+
+
+def _spread(values: Sequence[float]) -> dict[str, float] | None:
+    """The mean and the 10th, 50th and 90th percentiles (nearest rank) of ``values``; None if there are none."""
+    if not values:
+        return None
+    ordered = sorted(values)
+
+    def rank(p: float) -> float:
+        return ordered[max(0, math.ceil(p * len(ordered)) - 1)]
+
+    return {"mean": sum(ordered) / len(ordered), "p10": rank(0.1), "p50": rank(0.5), "p90": rank(0.9)}
+
+
+MEAN_FLOORS = (10.0, 12.5, 15.0, 17.5, 20.0, 25.0)
+
+
+def bench_report(raw: Sequence[Mapping[str, Any]], judged: Mapping[int, Mapping[str, int] | None],
+                 ctx: filters.Context) -> dict[str, Any]:
+    """What the filters saw in the benchmark's dialogues, for reading ``check``: the buddy's replies in the parsed
+    dialogues (non-space and as-typed characters, Stage 0's sentence count), the dialogues' mean lengths and how
+    many would pass the rules at other floors of MEAN_CHARS with every other rule unchanged, the dialogues left
+    out by one rule alone, the register rule by register with the sentences that broke it, the commonest openers
+    (the corpus caps one at OPENER_SHARE), and the kept replies' lengths."""
+    from ko_suda import korean
+
+    final = filters.select(raw, judged, ctx)
+    registers = {r["number"]: r["spec"]["register"] for r in raw}
+    parsed = {}
+    for record in raw:
+        pairs, why = filters.assess(record, ctx)
+        if pairs is not None:
+            parsed[record["number"]] = (pairs, why)
+    replies = [pair["buddy"] for pairs, _ in parsed.values() for pair in pairs]
+    means = {n: sum(_nonspace(p["buddy"]) for p in pairs) / len(pairs) for n, (pairs, _) in parsed.items()}
+    free = [n for n, (_, why) in parsed.items() if set(why) <= {"mean_length"}]
+    by_register: dict[str, dict[str, int]] = {}
+    examples: list[dict[str, Any]] = []
+    for number, (pairs, why) in sorted(parsed.items()):
+        register = registers[number]
+        counts = by_register.setdefault(register, {"dialogues": 0, "left_out": 0})
+        counts["dialogues"] += 1
+        if "register" in why:
+            counts["left_out"] += 1
+            for pair in pairs:
+                for piece in endings.problems(pair["buddy"], register):
+                    if len(examples) < 8:
+                        examples.append({"number": number, "register": register, "sentence": piece})
+    forms = [korean.normalize(text) for text in replies]
+    openers = Counter(form[:filters.OPENER] for form in forms if len(form) >= filters.OPENER)
+    sentences = Counter(min(len(korean.split_sentences(text)), 4) for text in replies)
+    kept = [pair["buddy"] for d in final["kept"] for pair in d["pairs"]]
+    return {
+        "replies": len(replies),
+        "reply_chars": _spread([_nonspace(text) for text in replies]),
+        "reply_typed": _spread([len(text.strip()) for text in replies]),
+        "sentences": {("4+" if count == 4 else str(count)): n for count, n in sorted(sentences.items())},
+        "dialogue_mean_chars": _spread(list(means.values())),
+        "mean_floors": {f"{floor:g}": sum(1 for n in free if floor <= means[n] <= filters.MEAN_CHARS[1])
+                        for floor in MEAN_FLOORS},
+        "alone": dict(sorted(Counter(why[0] for why in final["left_out"].values() if len(why) == 1).items())),
+        "register": dict(sorted(by_register.items())), "register_examples": examples,
+        "openers": [[key, count, count / len(replies)] for key, count in openers.most_common(5)],
+        "kept_chars": _spread([_nonspace(text) for text in kept]),
+        "kept_typed": _spread([len(text.strip()) for text in kept]),
+    }
+
+
 def _bench(args: argparse.Namespace, paths: Paths, sizes: Sizes, model: str, backend: Mapping[str, Any]
            ) -> dict[str, Any]:
     """The teacher's benchmark (module docstring): numbers of the "bench" stream, never training data."""
@@ -266,8 +353,50 @@ def _bench(args: argparse.Namespace, paths: Paths, sizes: Sizes, model: str, bac
         "vram_after_mib": peak[0] if peak else None, "vram_limit_mib": VRAM_LIMIT_MIB,
         "seconds_per_raw_dialogue": per_dialogue, "kept_share": yield_share,
         "predicted_hours_to_target": (sizes.keep_target / yield_share * per_dialogue / 3600.0) if yield_share else None,
-        "samples": [r["text"][:900] for r in raw[:2]], "stand_in": bool(args.dry), "measured": utc_now(),
+        "samples": [r["text"][:900] for r in raw[:2]], "report": bench_report(raw, judged, ctx),
+        "rules": rules_sha256(sizes), "stand_in": bool(args.dry), "measured": utc_now(),
     }
+
+
+def _bench_lines(bench: Mapping[str, Any], sizes: Sizes) -> list[str]:
+    """The benchmark as ``check`` prints it."""
+    lines = [f"teacher benchmark ({'stand-in, measures nothing' if bench['stand_in'] else 'measured'}): "
+             f"{bench['dialogues']} dialogues in {bench['seconds']:.0f} s on {bench['parallel']} slots, "
+             f"{bench['tokens_per_second']:.0f} generated tokens/s, {bench['tokens_per_dialogue']:.0f} tokens per "
+             f"dialogue; GPU memory {bench['vram_loaded_mib']} MiB loaded, {bench['vram_after_mib']} MiB after",
+             f"  in the asked form: {bench['parsed']} of {bench['dialogues']}; passing the rules: "
+             f"{bench['passed_rules']}; with the judge's marks: {bench['judged_with_marks']}; kept: {bench['kept']} "
+             f"({100 * bench['kept_share']:.0f}%); left out by: {bench['reasons']}"]
+    report = bench.get("report") or {}
+    if report.get("replies"):
+        low, high = filters.MEAN_CHARS
+        c, t, d = report["reply_chars"], report["reply_typed"], report["dialogue_mean_chars"]
+        lines += [f"  left out by one rule alone: {report['alone']}",
+                  f"  the buddy's {report['replies']} replies in parsed dialogues: non-space characters mean "
+                  f"{c['mean']:.1f} (p10 {c['p10']}, median {c['p50']}, p90 {c['p90']}); as typed mean {t['mean']:.1f} "
+                  f"(p10 {t['p10']}, median {t['p50']}, p90 {t['p90']}); sentences per reply {report['sentences']}",
+                  f"  dialogue means, non-space: p10 {d['p10']:.1f}, median {d['p50']:.1f}, p90 {d['p90']:.1f} "
+                  f"(kept from {low:g} to {high:g}); passing the rules if the floor were "
+                  + ", ".join(f"{floor}: {n}" for floor, n in report["mean_floors"].items()),
+                  "  register: " + "; ".join(f"{name} {v['left_out']} of {v['dialogues']} dialogues left out"
+                                             for name, v in report["register"].items())
+                  + "".join(f"\n    [{e['register']} #{e['number']}] {e['sentence']}"
+                            for e in report["register_examples"]),
+                  "  commonest 4-character openers: " + ", ".join(f"{key} {100 * share:.1f}%"
+                                                                 for key, _, share in report["openers"])
+                  + f" (the corpus caps one at {100 * filters.OPENER_SHARE:.0f}% of the kept replies)"]
+        if report["kept_chars"]:
+            lines.append(f"  kept replies: mean {report['kept_chars']['mean']:.1f} non-space characters "
+                         f"({report['kept_typed']['mean']:.1f} as typed); gate G5 reads the fine-tuned model at "
+                         f"{GATES['mean_chars'][0]:g} to {GATES['mean_chars'][1]:g} non-space")
+    if bench["predicted_hours_to_target"] is not None:
+        hours = bench["predicted_hours_to_target"]
+        lines.append(f"  predicted from these {bench['dialogues']} dialogues (a small sample): about {hours:.1f} h of "
+                     f"generation for {sizes.keep_target} kept dialogues")
+        if hours > sizes.gen_hours:
+            lines.append(f"  NOTE: that is over the pilot's {sizes.gen_hours:g} h of writing: at this rate it would stop "
+                         f"by its time budget with fewer than {sizes.keep_target} kept")
+    return lines
 
 
 def teacher(args: argparse.Namespace) -> int:
@@ -276,10 +405,13 @@ def teacher(args: argparse.Namespace) -> int:
     backend = _backend(args)
     info = _teacher_file(args, paths)
     known = json.loads(paths.teacher.read_text()) if paths.teacher.exists() else {}
-    if known.get("gguf") == info["gguf"] and known.get("bench") and not args.bench:
-        info["bench"] = known["bench"]
-        _say("  teacher: benchmark done (ROOT/teacher.json)")
+    stored = known.get("bench") or {}
+    if known.get("gguf") == info["gguf"] and stored.get("rules") == rules_sha256(sizes) and not args.bench:
+        info["bench"] = stored
+        _say("  teacher: benchmark done with these rules (ROOT/teacher.json)")
     else:
+        if stored and not args.bench:
+            _say("  teacher: the request or the rules changed since the stored benchmark: running it again")
         info["bench"] = _bench(args, paths, sizes, info["gguf"], backend)
     write_json(paths.teacher, info)
     bench = info["bench"]
@@ -289,16 +421,7 @@ def teacher(args: argparse.Namespace) -> int:
                         f"{VRAM_LIMIT_MIB}: fewer slots (PARALLEL), or the registered fallback")
     if bench["parsed"] == 0:
         problems.append("no answer of the benchmark is a dialogue in the asked form (the samples in teacher.json)")
-    print(f"teacher benchmark ({'stand-in, measures nothing' if bench['stand_in'] else 'measured'}): "
-          f"{bench['dialogues']} dialogues in {bench['seconds']:.0f} s on {bench['parallel']} slots, "
-          f"{bench['tokens_per_second']:.0f} generated tokens/s, {bench['tokens_per_dialogue']:.0f} tokens per "
-          f"dialogue; GPU memory {bench['vram_loaded_mib']} MiB loaded, {bench['vram_after_mib']} MiB after")
-    print(f"  in the asked form: {bench['parsed']} of {bench['dialogues']}; passing the rules: "
-          f"{bench['passed_rules']}; with the judge's marks: {bench['judged_with_marks']}; kept: {bench['kept']}; "
-          f"left out by: {bench['reasons']}")
-    if bench["predicted_hours_to_target"] is not None:
-        print(f"  predicted from these {bench['dialogues']} dialogues (a small sample): about "
-              f"{bench['predicted_hours_to_target']:.1f} h of generation for {sizes.keep_target} kept dialogues")
+    print("\n".join(_bench_lines(bench, sizes)))
     for sample in bench["samples"][:1]:
         print("  first answer:\n    " + sample.replace("\n", "\n    "))
     for problem in problems:
@@ -319,7 +442,7 @@ def _describe(kept: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     openers = Counter(korean.normalize(r)[:filters.OPENER] for r in replies)
 
     def chars(texts: Sequence[str]) -> float | None:
-        return sum(sum(1 for ch in t if not ch.isspace()) for t in texts) / len(texts) if texts else None
+        return sum(_nonspace(t) for t in texts) / len(texts) if texts else None
 
     return {"dialogues": len(kept), "buddy_turns": len(replies),
             "turns": dict(sorted(Counter(len(d["pairs"]) for d in kept).items())),
@@ -327,6 +450,7 @@ def _describe(kept: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
             "groups": dict(sorted(Counter(d["spec"]["group"] for d in kept).items())),
             "with_memory": sum(1 for d in kept if d["spec"]["facts"]),
             "mean_buddy_chars": chars(replies), "mean_user_chars": chars(users),
+            "mean_buddy_typed": sum(len(t.strip()) for t in replies) / len(replies) if replies else None,
             "top_openers": [[key, count] for key, count in openers.most_common(8)]}
 
 
@@ -578,12 +702,28 @@ def gates(result: Mapping[str, Any]) -> dict[str, Any]:
         out["G3"] = _point(rates["short_ok"]) > GATES["short_ok_min"]
         out["G4"] = _point(tuned["collapsed_by_end"]) < _point(base["collapsed_by_end"])
         out["G5"] = chars is not None and GATES["mean_chars"][0] <= chars <= GATES["mean_chars"][1]
-        polite = _point(tuned["polite"])
+        polite = _point(tuned.get("polite_any"))
         out["G6"] = polite is not None and polite <= GATES["polite_max"]
     values = list(out.values())
     out["verdict"] = "stop" if any(v is False for v in values) else "go" if all(v is True for v in values) \
         else "not read"
     return out
+
+
+def polite_any_share(conversations: Sequence[Mapping[str, Any]], resamples: int, seed: int = 0
+                     ) -> dict[str, Any] | None:
+    """Gate G6's measure on a cell: the share of all replies of which any sentence ends politely
+    (``endings.polite_any``), with a bootstrap over scripts."""
+    by_script: dict[str, list[list[bool]]] = {}
+    for conversation in conversations:
+        by_script.setdefault(str(conversation["script"]), []).append(
+            [endings.polite_any(turn["reply"]) for turn in conversation["turns"]])
+
+    def share(units: Sequence[Sequence[Sequence[bool]]]) -> float | None:
+        flags = [flag for unit in units for replies in unit for flag in replies]
+        return sum(flags) / len(flags) if flags else None
+
+    return bootstrap(list(by_script.values()), share, resamples, seed)
 
 
 def read_stage1(root: Path, phase: str, dry: bool) -> dict[str, Any]:
@@ -614,8 +754,9 @@ def read_stage1(root: Path, phase: str, dry: bool) -> dict[str, Any]:
             if done:
                 rows = read_jsonl(paths.phase / "cells" / cell / "conversations.jsonl")
                 conversations.setdefault(name, {})[sampler] = rows
-                out["banter"].setdefault(name, {})[sampler] = {**summarize(rows, sizes.resamples),
-                                                               "settings_match": done.get("settings_match")}
+                out["banter"].setdefault(name, {})[sampler] = {
+                    **summarize(rows, sizes.resamples), "polite_any": polite_any_share(rows, sizes.resamples),
+                    "settings_match": done.get("settings_match")}
     out["paired"] = {sampler: _paired(conversations["base"][sampler], conversations["sft"][sampler], sizes.resamples)
                      for sampler in ("deploy", "raw")
                      if sampler in conversations.get("base", {}) and sampler in conversations.get("sft", {})}
@@ -667,9 +808,10 @@ def render(result: Mapping[str, Any]) -> str:
               f"| G3 | 1 to 3 sentences, at most 120 characters, ended by itself: over "
               f"{100 * GATES['short_ok_min']:.0f}% | {_mark(g['G3'])} |",
               f"| G4 | fewer conversations collapsed by the last turn than the base | {_mark(g['G4'])} |",
-              f"| G5 | mean reply length {GATES['mean_chars'][0]:.0f} to {GATES['mean_chars'][1]:.0f} characters | "
-              f"{_mark(g['G5'])} |",
-              f"| G6 | polite replies in banmal at most {100 * GATES['polite_max']:.1f}% | {_mark(g['G6'])} |", ""]
+              f"| G5 | mean reply length {GATES['mean_chars'][0]:.0f} to {GATES['mean_chars'][1]:.0f} non-space "
+              f"characters | {_mark(g['G5'])} |",
+              f"| G6 | replies in banmal with a sentence that ends politely (`ko_suda.endings`) at most "
+              f"{100 * GATES['polite_max']:.1f}% | {_mark(g['G6'])} |", ""]
     teacher_info = result.get("teacher") or {}
     bench = teacher_info.get("bench") or {}
     if teacher_info:
@@ -691,9 +833,10 @@ def render(result: Mapping[str, Any]) -> str:
                   f"{data['kept']:,} used ({100 * data['kept_all'] / max(data['raw'], 1):.1f}% kept); "
                   f"{data['generated_tokens']:,} generated tokens in {data['hours']:.2f} h of writing; stopped by "
                   f"{data['stopped_by']}.", "",
-                  f"Kept: {what['buddy_turns']:,} replies, mean {what['mean_buddy_chars']:.1f} characters (users' "
-                  f"turns {what['mean_user_chars']:.1f}); registers {what['registers']}; {what['with_memory']:,} "
-                  f"with a memory slot; turns per dialogue {what['turns']}.", "",
+                  f"Kept: {what['buddy_turns']:,} replies, mean {what['mean_buddy_chars']:.1f} non-space characters"
+                  + (f", {what['mean_buddy_typed']:.1f} as typed" if what.get("mean_buddy_typed") is not None else "")
+                  + f" (users' turns {what['mean_user_chars']:.1f} non-space); registers {what['registers']}; "
+                  f"{what['with_memory']:,} with a memory slot; turns per dialogue {what['turns']}.", "",
                   "| Left out by | Dialogues |", "|---|---|",
                   *[f"| `{reason}` | {count:,} |" for reason, count in data["reasons"].items()], "",
                   "Commonest 4-character openers: " + ", ".join(f"{key} ({count})" for key, count in
@@ -737,7 +880,8 @@ def render(result: Mapping[str, Any]) -> str:
                 ("1 to 3 sentences, short, ended", "rate", "short_ok"), ("did not end by itself", "rate", "runaway"),
                 ("near duplicate", "rate", "near_dup"), ("same opener", "rate", "same_opener"),
                 ("echo", "rate", "echo"), ("disclaimer", "rate", "disclaimer"), ("helpdesk", "rate", "helpdesk"),
-                ("polite replies", "top", "polite"), ("collapsed by turn 6", "top", "collapsed_by_6"),
+                ("a sentence ends politely (G6)", "top", "polite_any"),
+                ("polite replies (Stage 0's measure)", "top", "polite"), ("collapsed by turn 6", "top", "collapsed_by_6"),
                 ("collapsed by the last turn", "top", "collapsed_by_end"),
                 ("mean characters", "num", "mean_chars"), ("mean sentences", "num", "mean_sentences"))
         for sampler in ("deploy", "raw"):

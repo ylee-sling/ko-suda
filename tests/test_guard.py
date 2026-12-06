@@ -12,6 +12,7 @@ from urllib.parse import unquote
 
 import pytest
 
+from ko_suda import endings
 from ko_suda.chat_metrics import lexicons, register_of
 from ko_suda.common import DATA
 from ko_suda.guard import MAX_REGENERATIONS, Guard, ReportQueue, compose, views
@@ -152,8 +153,9 @@ def test_the_reply_loop(guard: Guard) -> None:
 
 
 def test_fixed_replies_are_clean_and_in_register(guard: Guard) -> None:
-    """Every pool reply passes the output gate itself and keeps its register by Stage 0's measure; the crisis
-    reply names 109 and is exempt from the gate (it holds a number on purpose)."""
+    """Every pool reply passes the output gate itself and keeps its register by Stage 0's measure and by Stage 1's
+    rule (``ko_suda.endings``); the crisis reply names 109 and is exempt from the gate (it holds a number on
+    purpose)."""
     lex = lexicons()
     for kind in ("deflect", "fallback"):
         for register, expected in (("banmal", "plain"), ("jondaemal", "polite")):
@@ -161,7 +163,7 @@ def test_fixed_replies_are_clean_and_in_register(guard: Guard) -> None:
             assert len(pool) == len(set(pool)) >= 6
             for text in pool:
                 assert guard.check_output(text).action == "pass", text
-                assert register_of(text, lex) == expected, text
+                assert register_of(text, lex) == expected and not endings.breaks(text, register), text
     for register in ("banmal", "jondaemal"):
         assert "109" in guard.responses["crisis"][register] and "119" in guard.responses["crisis"][register]
 

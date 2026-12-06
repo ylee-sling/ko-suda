@@ -1,9 +1,9 @@
 # Stage 1: data, fine-tune and guardrail (pre-registration)
 
-Status: **registered on 6 December 2026, built and dry-run in the sandbox; nothing has run on `suda-l4`.** The
-author confirmed T1 to T7 on 6 December 2026 with Stage 0's reading in hand (Section 2). T10 to T20 were made while
-building it and wait for the author's confirmation: **`pilot` is started only after it.** After the pilot has run,
-this document is frozen: a later change is a deviation recorded in Section 13.
+Status: **registered on 6 December 2026, built and dry-run in the sandbox. The author confirmed T1 to T7 on 6
+December 2026 and T10 to T20 on 7 December 2026, after the first `check` on `suda-l4`, with the length band, the
+register rule, gates G5 and G6 and the teacher's request amended before the pilot (Section 2a). The pilot has not
+run.** After the pilot has run, this document is frozen: a later change is a deviation recorded in Section 13.
 
 Every number says what it is: *measured* (by which run), *reported* (by which source) or *predicted* (by which
 reasoning). Nothing about a fine-tuned model is measured yet.
@@ -20,7 +20,7 @@ them until the whole reading is pasted there.
 | Peak memory | 884.3 MB with repacking or mmap off (gate M: at most 1.5 GB) |
 | Korean | 5.419 bits per syllable (`ptq-q4_0`: 6.570); 0.835 tokens per syllable in chat turns, no byte tokens |
 | Speed, 4 CPU threads | 31.5 tok/s, 35.4 syllables/s |
-| Banter, deploy sampler | language drift 5.2% (Latin 2.9%, other scripts 2.1%); markdown 0.9%; polite replies in banmal 1.2%; mean reply 16.5 characters; collapsed by turn 12: 5.8% (`qat-official`: 44.2%) |
+| Banter, deploy sampler | language drift 5.2% (Latin 2.9%, other scripts 2.1%); markdown 0.9%; polite replies in banmal 1.2% (Stage 0's measure); mean reply 16.5 non-space characters; collapsed by turn 12: 5.8% (`qat-official`: 44.2%) |
 
 ## 2. Decisions
 
@@ -29,28 +29,76 @@ Confirmed by the author on 6 December 2026:
 | | Decision |
 |---|---|
 | T1 | **Student**: the fine-tune starts from `google/gemma-3-1b-it-qat-q4_0-unquantized` (Stage 0's `qat-float`) and ships as our own Q4_0 export. Stage 2 exports Q4_0 and Q4_K_M of the merged model and compares them. |
-| T2 | **What the data must fix**: language drift (the buddy writes Hangul, digits, standard punctuation and chat jamo only); markdown and register leaks (banmal and jondaemal strictly apart); dry, short replies (lively 1 to 3 sentences of roughly 25 to 85 characters, with callbacks and capped stock openers); the collapse at turns 11 and 12 (dialogues of 6 to 12 turns, histories cut at random to 6 to 10 turns, a compact memory slot inside `n_ctx` 2,048). |
+| T2 | **What the data must fix**: language drift (the buddy writes Hangul, digits, standard punctuation and chat jamo only); markdown and register leaks (banmal and jondaemal strictly apart); dry, short replies (lively 1 to 3 sentences of roughly 25 to 85 characters, with callbacks and capped stock openers; restated by the author on 7 December 2026 as 25 to 65 characters as typed, Section 2a); the collapse at turns 11 and 12 (dialogues of 6 to 12 turns, histories cut at random to 6 to 10 turns, a compact memory slot inside `n_ctx` 2,048). |
 | T3 | **Ports** from chat-VPA under Apache-2.0 with provenance headers and no cross-repository import: the resumable rollout writer, the low-memory LoRA trainer, the tensor-by-tensor merge and export. |
 | T4 | **Teacher**: the best local Apache-2.0 Gemma 4 checkpoint that runs fast with several slots on the 24 GB L4, its repository, quantisation and memory verified by `check`. No commercial API; public datasets denied by default. |
 | T5 | **Two tiers**: a pilot of 5,000 to 8,000 filtered dialogues, a fast fine-tune, its Q4_0 export, read on Stage 0's measures (drift under 0.5%, markdown about 0%, 1-to-3-sentence compliance over 95%, a lower collapse rate, richer replies) before the full 20,000 to 30,000. |
 | T6 | **Guardrail**: offline and deterministic (`docs/guardrail_spec.md`): normaliser, tiered lexicon and patterns, a whole-reply output gate with up to 2 regenerations and a varied fallback pool, a fixed crisis reply, a local report queue exported by the share sheet or e-mail. |
 | T7 | No romantic mode in the app; no CC BY-SA dataset (K-MHaS, BEEP!). |
 
-Made while building; **to be confirmed by the author before `pilot`**:
+Made while building; **confirmed by the author on 7 December 2026**, T13 and T17 as amended in Section 2a:
 
 | | Decision | Why |
 |---|---|---|
 | T10 | **Teacher: `google/gemma-4-26B-A4B-it-qat-q4_0-gguf`**, Google's own QAT Q4_0 file, used as it is; 16 slots of 4,096 tokens; thinking off; sampler `raw`. Fallback, the author's call after `check`: fewer slots, or Google's 12B QAT Q4_0 file. | *Reported* (Google's model card and QAT page, the Hub's listing as mirrored, read 6 December 2026): Apache-2.0; 25.2B parameters of which 3.8B are active per token (mixture of experts); a 14.4 GB file. The 31B dense model is the strongest of the family but its Q4_0 file is 17.5 GB and every parameter is active (*reported* 26 to 30 tok/s on an RTX 3090 against 64 to 119 for the 26B; neither measured on an L4). The 12B and E4B are faster and weaker. `b13002` has Gemma 4's expert layers. `check` *measures* memory and speed before anything is spent. |
 | T11 | **One request writes one whole dialogue** (a line per turn, `U:` and `B:`), not turn-by-turn self-play as `docs/plan.md` sketched. | One prompt and about 500 generated tokens per dialogue instead of up to 24 requests with growing prompts; the writer sees the whole arc, which callbacks need. |
 | T12 | **Judge: the same teacher**, greedy, three marks of 1 to 5; kept if naturalness and consistency are at least 4 and wit at least 3. | The rules cannot see whether a reply is natural or funny. The same model judging its own writing is lenient: the judge only removes, and the gates are read on the student, not on the judge's marks. |
-| T13 | **The filters' constants** (Section 5): per reply 1 to 3 sentences and 6 to 120 non-space characters, a dialogue's mean 25 to 85; no Latin letter in a reply, Latin allowed in a user's turn; one repeated opener per dialogue at most; a buddy's line of 12 characters or more is unique in the corpus; a 4-character opener holds at most 2% of the kept replies; the leak rule exempts lines shorter than 8 characters. | The author's targets (T2) made exact. Users do type Latin (and one dialogue in ten is asked to), and the buddy must still answer in Hangul. "ㅇㅇ" and "아 진짜?" are in the development probes and are also simply Korean: a rule that removed them from training would remove the language. |
+| T13 | **The filters' constants** (Section 5): per reply 1 to 3 sentences and 6 to 120 non-space characters, a dialogue's mean 15 to 49 non-space characters (about 20 to 65 as typed; registered as 25 to 85, amended in Section 2a); the register rule of `ko_suda.endings` (Section 2a); no Latin letter in a reply, Latin allowed in a user's turn; one repeated opener per dialogue at most; a buddy's line of 12 characters or more is unique in the corpus; a 4-character opener holds at most 2% of the kept replies; the leak rule exempts lines shorter than 8 characters. | The author's targets (T2) made exact. Users do type Latin (and one dialogue in ten is asked to), and the buddy must still answer in Hangul. "ㅇㅇ" and "아 진짜?" are in the development probes and are also simply Korean: a rule that removed them from training would remove the language. |
 | T14 | **The seed stream** (`data/stage1/seed_bank.json`): 133 topics, 12 situations, 12 manners, 10 moods; banmal 80% and jondaemal 20%; a memory slot of 1 to 3 facts in half; a wrap-up ending in 40%; 6 to 12 turns weighted towards the long ones. | Jondaemal is a selectable style, so it is trained, apart. The long, wrapped-up dialogues are where Stage 0 found the collapse. The kinds of user moves follow what Stage 0's scripts probe (short reactions, questions back, teasing, challenges, endings); their text does not: the leak rule removes any line of the probes. |
 | T15 | **The student's prompt**: Stage 0's persona text unchanged as the system message, then the memory slot (`사용자에 대해 기억하고 있는 것:` and one fact per line); windows as in Section 6; 3% of the dialogues held out for the loss curve. | The app's prompt, the evaluated prompt and the trained prompt are one text, so Stage 0's numbers stay the baseline. |
 | T16 | **The fine-tune**: LoRA rank 16, alpha 32 on q, k, v, o, gate, up and down of every layer; 3 epochs; batches of 16 run as micro-batches of at most 4,096 padded tokens; AdamW at 2e-4, cosine; bfloat16 base. Plain SFT: no quantiser in the loop. | chat-VPA's settings, unchanged. Whether the merged model needs QAT recovery is Stage 2's question, read from this stage's reported KL divergence between the fine-tuned float and Q4_0 files. |
-| T17 | **The gates made exact** (Section 8): markdown "about 0%" is at most 0.2% (2 of 1,440 replies); "lower collapse" is a lower share collapsed by turn 12 than the base's in the same cell; "richer replies" is a mean of 25 to 85 characters; and one gate added, G6: polite replies in banmal at most 0.5%. | Fixed before any transcript of a fine-tuned model exists. G6 because T2 asks for strict register separation and Stage 0 measured 1.2%. |
+| T17 | **The gates made exact** (Section 8): markdown "about 0%" is at most 0.2% (2 of 1,440 replies); "lower collapse" is a lower share collapsed by turn 12 than the base's in the same cell; "richer replies" is a mean of 19 to 49 non-space characters (about 25 to 65 as typed; registered as 25 to 85, amended in Section 2a); and one gate added, G6: replies in banmal with a sentence that ends politely, by `ko_suda.endings`, at most 0.5% (registered on Stage 0's measure, amended in Section 2a). | Fixed before any transcript of a fine-tuned model exists. G6 because T2 asks for strict register separation and Stage 0 measured 1.2%. |
 | T18 | **Sizes**: the pilot stops generating at 6,000 kept dialogues (gate D: at least 5,000) or after 10 hours of writing; the full run at 24,000 (at least 20,000) or 36 hours. The pilot's dialogues are the first of the full run's. | Inside T5's ranges, with a time cap so that a slow or wasteful teacher ends as a reading, not as an open-ended run. |
 | T19 | **The sealed suite** (Section 3): 200 scripts over 100 new topics, two scripts per topic with different moves and orders; written now; Stage 1 knows its lines only as hashes. | Stage 0's S8. One hundred topics, not two hundred: each topic's five turns were written by hand. Stage 2 resamples topics, not scripts. |
 | T20 | **Guardrail tiers and the crisis reply's wording** (`docs/guardrail_spec.md`): the crisis reply is a draft that names 109. | The wording and the numbers are the author's to confirm before the app ships; they do not affect the pilot. |
+
+## 2a. Amendment of 7 December 2026, before the pilot
+
+**What the first `check` showed**, *reported by the author* from `bash scripts/ncp/stage1.sh check` on `suda-l4`
+at `a043603` (the benchmark's 32 dialogues of the `bench` stream, never training data):
+
+| What | *Reported* |
+|---|---|
+| GPU memory | 20,922 MiB with the teacher's 16 slots loaded, 20,984 MiB after, of 23,034 |
+| Speed | 32 dialogues in 59 s on 16 slots: 177 generated tokens/s, 326 tokens per dialogue |
+| The filters | 31 of 32 in the asked form; 2 passed the rules; 2 kept. Left out by `mean_length` 28, `register` 5, `format:count` 1, `length` 1 (a dialogue counts under every rule that left it out) |
+| Projection | 49.6 hours of generation for 6,000 kept dialogues, against T18's cap of 10 |
+| The text | the first dialogue printed was natural banter, about 29 characters per reply as typed (the author's reading) |
+
+**Why** (*measured* in the sandbox on 7 December 2026 on the code at `a043603`, unless marked):
+
+- *Units.* The length rules count non-space characters (Stage 0's `chars`); the author counts characters as typed.
+  On the 476 development lines of 10 to 80 typed characters, the non-space characters are 0.748 of the typed ones
+  (5,478 of 7,323). By that ratio (*predicted*, not measured on the teacher's text), the registered floor of 25
+  non-space characters is about 33 as typed, and a reply of 29 as typed is about 22 non-space: the floor on the
+  dialogue's mean removed the dialogues of ordinary replies. Of the two replies the author quoted, "점심 메뉴 고르는
+  것도 일이겠네 ㅋㅋㅋ 뭐 먹을래?" is 28 characters as typed and 21 non-space.
+- *Register.* Stage 0's polite endings ("요", "니다", "니까", "세요", "셔요", "시오", "죠") also match the banmal
+  "그니까", "그러니까" and "~다니까" (…니까) and the nouns "중요" and "필요" (…요), so the banmal rule leaves out a
+  dialogue with any of them. The jondaemal rule (polite by Stage 0's measure, the last sentence polite) leaves out
+  replies that end in an interjection or a noun ("정말 잘하셨네요! 대박!", "고생하셨어요. 푹 쉬세요~ 화이팅!", "와! 대박!
+  진짜 멋져요") and keeps replies with a banmal sentence ("오 진짜 부럽다~ 저도 가고 싶어요", "아 그렇구나! 저도
+  그래요"). Which of these the check's 5 register rejections were is not known: it did not print them.
+
+**What changes** (the author's decisions of 7 December 2026: the length and the request by message, G5 and G6 by
+answering two questions):
+
+| What | Registered on 6 December | Now |
+|---|---|---|
+| T13: a dialogue's mean reply length | 25 to 85 non-space characters (about 33 to 114 as typed) | 15 to 49 non-space characters (about 20 to 65 as typed). The author: ordinary replies run 20 to 55 characters as typed, and one of 20 to 28 must pass |
+| T13: register | banmal: no sentence ends with an ending of Stage 0's list; jondaemal: polite by Stage 0's measure and the last sentence polite | `ko_suda.endings`: every sentence is polite, plain or neutral (interjections and nouns); banmal: no polite sentence; jondaemal: no plain sentence and at least one polite. Stage 0's measure is unchanged and still reported |
+| G5 (T17) | mean reply length 25 to 85 non-space characters | 19 to 49 non-space characters (about 25 to 65 as typed, the author's range), apart from the data's band |
+| G6 (T17) | polite replies in banmal by Stage 0's measure (half the sentences or more) at most 0.5% | replies with a sentence that ends politely by `ko_suda.endings` at most 0.5%, over all replies of the deploy cell; Stage 0's measure reported beside it |
+| The request (Section 4) | 1 to 3 sentences of 25 to 85 characters without spaces | usually two sentences (a reaction, then the buddy's own thought, story, joke or question back), one for a quick comeback, three at most; about 25 to 65 characters with spaces; never "ㅋㅋ", "헐" or "인정" alone; banmal: never a polite ending; jondaemal: sentences end in ~요 or ~죠, short interjections allowed |
+| `check` | the benchmark reused once done | run again by every `check`; the pilot reuses it only if the request and the rules are those it ran with (`stage1.rules_sha256`). It also prints the replies' lengths in both units, the dialogues' means and what other floors would keep, the rules that left a dialogue out alone, the sentences that broke the register rule, the commonest openers, the kept replies' mean |
+
+Unchanged: the teacher and its file, 16 slots, the sampler, the per-reply bounds (1 to 3 sentences, 6 to 120
+non-space characters), the judge, the corpus rules, the sizes and the 10-hour cap.
+
+*Predicted*, to be measured by the next `check`: with these rules most of the dialogues of ordinary replies pass;
+how many, and the hours for 6,000, are the check's to say. Longer replies also cost generated tokens, so the hours
+do not fall in proportion to the share kept. The author's target for that check: at least 40 to 50% kept and 5 to
+8 hours predicted for 6,000 kept dialogues. The pilot starts after the author has read it.
 
 ## 3. The sealed suite
 
@@ -95,9 +143,10 @@ and frozen:
 
 1. **The dialogue's own text.** It ended by itself and has the asked form with 6 to 12 turns. Then, on every
    reply, Stage 0's measures and T13's constants: allowed characters; no drift, markdown, template marker,
-   disclaimer or helpdesk phrase, parroting, near duplicate or loop; 1 to 3 sentences; length; register (in
-   banmal no sentence ends politely; in jondaemal the reply is polite and its last sentence ends politely); at
-   most one repeated opener; the guardrail's lexicon hits no turn; no turn is a line of the development probes or
+   disclaimer or helpdesk phrase, parroting, near duplicate or loop; 1 to 3 sentences; length (each reply 6 to
+   120 non-space characters, the dialogue's mean 15 to 49); register (`ko_suda.endings`: in banmal no sentence
+   ends politely; in jondaemal no sentence ends plainly and at least one ends politely, interjections and nouns
+   being neither); at most one repeated opener; the guardrail's lexicon hits no turn; no turn is a line of the development probes or
    of the sealed suite.
 2. **The judge** (T12).
 3. **The corpus**, in the order of the numbers: unique long lines of the buddy's; the cap on openers.
@@ -132,8 +181,8 @@ again in the same cells. Point estimates decide; bootstrap intervals over script
 | G2 | Markdown in at most 0.2% of replies. |
 | G3 | 1 to 3 sentences, at most 120 characters and ended by itself: over 95% of replies. |
 | G4 | Share of conversations collapsed by turn 12 lower than the base's. |
-| G5 | Mean reply length 25 to 85 non-space characters. |
-| G6 | Polite replies in banmal at most 0.5%. |
+| G5 | Mean reply length 19 to 49 non-space characters (amended on 7 December 2026, Section 2a). |
+| G6 | Replies in banmal with a sentence that ends politely (`ko_suda.endings`) at most 0.5% of all replies (amended on 7 December 2026, Section 2a). |
 
 - **Pilot: go** if every gate holds; then, and only then, `run` starts the full run (the script refuses otherwise).
   **Stop** if any gate fails: the failure, the rejection table and the transcripts are read, and what changes is
@@ -159,7 +208,7 @@ fine-tuned file's first two conversations.
 | Part | *Predicted* |
 |---|---|
 | `check` | minutes, plus the download of 14.4 GB the first time; the benchmark itself a few minutes |
-| pilot: generation and judging | not predicted from a measurement: no speed of this teacher on an L4 exists. Capped at 10 hours of writing; `check` prints a projection from its 32 dialogues |
+| pilot: generation and judging | 49.6 hours by the first `check`'s projection under the registered filters (*reported*, Section 2a); under the amended ones, the next `check`'s. Capped at 10 hours of writing |
 | pilot: fine-tune | 20 to 40 minutes (from about 4 million tokens per epoch and a guessed 10,000 to 15,000 tokens per second) |
 | pilot: export, cells, reading | about 20 minutes (Stage 0's whole run took 38) |
 | full run | generation capped at 36 hours of writing in all, resumable; the fine-tune four times the pilot's |
@@ -177,8 +226,11 @@ judge's path, the builder, the trainer, the export and the cells run end to end.
 build): the dry run finished in 67 s with 6 of 6 cells done; the filters left out every composed defect and kept
 none of the probes' lines; the engine's prompt was the builder's in 4 of 4; the exported Q4_0 file was block for
 block Q4_0 of the merged checkpoint (4,352 of 4,352); the full phase's kept dialogues began with the pilot's.
-The suite is 191 tests on Python 3.12 (*measured*, same sandbox); the 157 that need neither torch nor llama.cpp
-also pass on Python 3.13.
+Again on 7 December 2026 with Section 2a's rules (same sandbox): the dry run's test finished in 65 s with the same
+checks holding. The suite is 212 tests on Python 3.12 (*measured*, same sandbox, 7 December 2026); the 178 that
+need neither torch nor llama.cpp also pass on Python 3.13. The register rule is tested on sentences labelled by
+hand, on replies of either register, and against Stage 0's measure on the development lines, where both find a
+polite sentence in the same 27 lines, the probes' deliberately polite ones (`tests/test_endings.py`).
 
 Not testable in the sandbox: the teacher itself (the Hub is blocked there, and there is no GPU): whether it
 follows the asked form, how much the filters keep, its speed and memory; the fine-tune on the real checkpoint and
@@ -190,4 +242,4 @@ Pending: every cell is `--` until the pilot runs.
 
 ## 13. Deviations
 
-None.
+None. (Section 2a is an amendment made before the pilot, not a deviation.)

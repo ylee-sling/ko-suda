@@ -179,7 +179,7 @@ def fake_dialogue(spec: dict[str, Any]) -> str:
         tail = _TAIL[register][(number + 2 * i) % len(_TAIL[register])]
         user = _USER[(number + i) % len(_USER)].format(i=number * 12 + i)
         if number % 8 == 5 and i == 1:
-            body = "그건 완전 OK 사인이지"
+            body = "그건 완전 OK 사인이지" if register == "banmal" else "그건 완전 OK 사인이죠"
         if number % 8 == 6 and i == 2:
             body = _BODY["jondaemal" if register == "banmal" else "banmal"][0]
             tail = _TAIL["jondaemal" if register == "banmal" else "banmal"][0]

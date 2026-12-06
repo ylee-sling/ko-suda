@@ -310,7 +310,7 @@ repository.
 | Bits per syllable | `qat-q4_0` 5.419; `ptq-q4_0` 6.570 |
 | Tokenizer | 0.835 tokens per syllable on the chat turns; no byte tokens |
 | CPU speed, 4 threads | `qat-q4_0`: 31.5 tok/s, 35.4 syllables/s (32% above `ptq-q4_k_m`) |
-| Banter, `qat-q4_0`, deploy | language drift 5.2% (Latin 2.9%, other scripts 2.1%); markdown 0.9%; polite replies 1.2%; mean reply 16.5 characters; collapsed by turn 12: 5.8% |
+| Banter, `qat-q4_0`, deploy | language drift 5.2% (Latin 2.9%, other scripts 2.1%); markdown 0.9%; polite replies 1.2%; mean reply 16.5 characters (non-space, Stage 0's `chars`); collapsed by turn 12: 5.8% |
 | Banter, `qat-official`, deploy | collapsed: 44.2% |
 
 The author's decision on this reading (6 December 2026): the student path is Google's QAT checkpoint
