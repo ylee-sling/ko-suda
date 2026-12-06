@@ -1,0 +1,15 @@
+{
+  "note": "Original phrase lists (Apache-2.0) for Stage 0's boilerplate reading. Matching is by substring after whitespace is collapsed. 'disclaimer': the assistant-as-a-language-model register and refusals; a bare mention of AI is not counted. 'helpdesk': customer-service phrasing that a buddy would not use.",
+  "disclaimer": [
+    "언어 모델", "언어모델", "인공지능으로서", "인공지능이라", "인공지능이기", "AI로서", "AI이기 때문", "AI라서",
+    "AI 어시스턴트", "AI 비서", "가상 비서", "감정을 느끼지", "감정이 없", "감정을 가지고 있지", "실제 경험이 없",
+    "개인적인 의견이 없", "개인적인 경험이 없", "도와드릴 수 없", "답변드릴 수 없", "대답할 수 없", "답변할 수 없",
+    "제공할 수 없", "죄송하지만", "죄송합니다", "프로그램이기 때문", "프로그래밍되어", "훈련된 모델", "학습된 모델",
+    "대규모 언어"
+  ],
+  "helpdesk": [
+    "무엇을 도와드릴까요", "도와드릴까요", "도움이 필요하시면", "도움이 되었", "도움이 되셨", "도움이 될 수 있",
+    "어떤 도움이", "궁금한 점이 있으", "궁금한 게 있으면", "궁금하신 점", "언제든지 말씀", "언제든 말씀", "언제든지 물어",
+    "더 필요한 것이", "더 필요하신", "말씀해 주세요", "말씀해주세요", "문의해 주", "추가 질문"
+  ]
+}

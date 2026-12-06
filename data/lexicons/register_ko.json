@@ -1,0 +1,4 @@
+{
+  "note": "Sentence-final endings that mark the polite register (jondaemal), for Stage 0's register reading: a sentence is polite if, after trailing punctuation, emoji and jamo runs are dropped, it ends with one of these. A heuristic: nouns that end the same way are rare at the end of a chat sentence.",
+  "polite_endings": ["요", "니다", "니까", "세요", "셔요", "시오", "죠"]
+}

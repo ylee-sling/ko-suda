@@ -1,0 +1,134 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 SLING AI Inc.
+"""Stage 0 (ko_suda/stage0.py): its parsers on llama-perplexity's own output (build 13002), the scored span worked
+out by hand, the plan, and, where llama.cpp is on the machine, the dry run end to end."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from ko_suda.stage0 import RSS_CAP, SIZE_CAP, VARIANTS, Plan, parse_kld, parse_ppl, scored_text
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# As printed by llama-perplexity b13002 on the dry run's stand-ins (timestamps as the logger writes them).
+BASE_OUTPUT = """\
+0.00.025.199 I perplexity: saving all logits to base.logits
+0.00.026.000 I perplexity: calculating perplexity over 38 chunks, n_ctx=64, batch_size=64, n_seq=1
+0.00.028.213 I perplexity: 0.00 seconds per pass - ETA 0.00 minutes
+[1]151.2345,[2]149.0001,
+0.00.129.241 I Final estimate: PPL = 145.6473 +/- 14.34638
+"""
+KLD_OUTPUT = """\
+  38     160.5334 ±   15.6481       0.09893 ±    0.01238       0.05612 ±    0.00235     3.879 ±  0.234 %    85.484 ±  1.027 %
+
+====== Perplexity statistics ======
+Mean PPL(Q)                   : 160.533377 ±  15.648136
+Mean PPL(base)                : 145.412305 ±  14.299366
+Cor(ln(PPL(Q)), ln(PPL(base))):  99.20%
+Mean ln(PPL(Q)/PPL(base))     :   0.098929 ±   0.012378
+Mean PPL(Q)/PPL(base)         :   1.103988 ±   0.013665
+Mean PPL(Q)-PPL(base)         :  15.121072 ±   2.319173
+
+====== KL divergence statistics ======
+Mean    KLD:   0.056116 ±   0.002350
+Maximum KLD:   0.961761
+99.9%   KLD:   0.718033
+99.0%   KLD:   0.351931
+95.0%   KLD:   0.214158
+Median  KLD:   0.031483
+
+====== Token probability statistics ======
+Mean    Δp: -0.806 ± 0.111 %
+RMS Δp    :  3.879 ± 0.234 %
+Same top p: 85.484 ± 1.027 %
+"""
+
+
+def test_perplexity_output_is_parsed() -> None:
+    assert parse_ppl(BASE_OUTPUT) == {"ppl": 145.6473, "ppl_unc": 14.34638, "chunks": 38, "context": 64}
+    kld = parse_kld(KLD_OUTPUT)
+    assert kld["ppl"] == 160.533377 and kld["ppl_unc"] == 15.648136 and kld["ppl_base"] == 145.412305
+    assert kld["ln_ratio"] == 0.098929 and kld["ln_ratio_unc"] == 0.012378
+    assert kld["kld"] == 0.056116 and kld["kld_unc"] == 0.00235 and kld["kld_max"] == 0.961761
+    assert kld["kld_p99"] == 0.351931
+    assert kld["same_top"] == pytest.approx(0.85484) and kld["same_top_unc"] == pytest.approx(0.01027)
+
+
+def test_output_that_lost_its_last_lines_is_refused() -> None:
+    with pytest.raises(ValueError):
+        parse_kld(KLD_OUTPUT[:KLD_OUTPUT.index("====== Token probability")])
+    with pytest.raises(ValueError):
+        parse_ppl(BASE_OUTPUT.splitlines()[0])
+    negative = parse_kld(KLD_OUTPUT.replace("0.098929", "-0.004823"))
+    assert negative["ln_ratio"] == -0.004823
+
+
+def test_scored_span_by_hand() -> None:
+    # 19 tokens at a context of 8: two whole chunks. In each, positions 5, 6 and 7 are scored (context // 2 + 1 on).
+    pieces = ["<bos>", "안", "녕", " ", "ㅋ", "하", "세", "요", "!", "a", "b", "c", "d", "가", " ", [237, 149, 156],
+              "x", "y", "z"]
+    scored = scored_text(pieces, 8)
+    # chunk 0: "하세요" (3 characters, 3 syllables); chunk 1: "가", " ", the bytes of U+D55C (one syllable).
+    assert scored == {"chunks": 2, "tokens": 6, "chars": 5, "syllables": 5}
+    assert scored_text(pieces[:7], 8) == {"chunks": 0, "tokens": 0, "chars": 0, "syllables": 0}
+
+
+def test_the_registered_plan_and_gates() -> None:
+    plan = Plan()
+    assert (plan.context, plan.threads, plan.scripts, plan.turns, plan.seeds) == (2048, 4, 60, 12, 2)
+    assert (plan.raw_scripts, plan.raw_seeds, plan.n_predict, plan.ppl_context) == (20, 1, 96, 256)
+    assert SIZE_CAP == 900 * 10**6 and RSS_CAP == 1500 * 10**6
+    assert list(VARIANTS) == ["float", "ptq-q4_0", "ptq-q4_k_m", "qat-float", "qat-q4_0", "qat-official"]
+    assert [name for name, (_, _, ships) in VARIANTS.items() if ships] == ["ptq-q4_0", "ptq-q4_k_m", "qat-q4_0",
+                                                                           "qat-official"]
+    assert {name: base for name, (_, base, _) in VARIANTS.items() if base} == {
+        "ptq-q4_0": "float", "ptq-q4_k_m": "float", "qat-q4_0": "qat-float", "qat-official": "qat-float"}
+    dry = Plan.dry()
+    assert dry.scripts < plan.scripts and dry.context < plan.context and dry.context % dry.parallel == 0
+
+
+def test_dry_run_end_to_end(llama: Path) -> None:
+    """The whole pipeline on the stand-ins through the server's script: every cell done, the gates read."""
+    pytest.importorskip("torch")
+    pytest.importorskip("sentencepiece")
+    dry = ROOT / "runs" / f"dry-test-{os.getpid()}"
+    env = {**os.environ, "PY": sys.executable, "KO_SUDA_LLAMA": str(llama), "DRY": str(dry)}
+    try:
+        done = subprocess.run(["bash", "scripts/ncp/stage0.sh", "dry"], cwd=ROOT, env=env, capture_output=True,
+                              text=True, timeout=1_800, check=False)
+        assert done.returncode == 0, (done.stdout + done.stderr)[-4_000:]
+        result = json.loads((dry / "stage0" / "stage0.json").read_text())
+        assert result["dry_run"] is True and len(result["cells"]) == 32
+        assert set(result["cells"].values()) == {"done"}
+        assert list(result["variants"]) == list(VARIANTS)
+        assert result["gates"]["verdict"] == "go" and result["gates"]["L"] is False       # terms are not fetched dry
+        assert set(result["gates"]["passing"]) == {"ptq-q4_0", "ptq-q4_k_m", "qat-q4_0", "qat-official"}
+        # Each Q4_0 file is Q4_0 of the checkpoint it was made from, block for block.
+        assert {name: check["equal_share"] for name, check in result["checks"].items()} == {
+            "ptq-q4_0": 1.0, "qat-q4_0": 1.0, "qat-official": 1.0}
+        assert result["variants"]["qat-official"]["token_table"]["type"] == "F16"
+        assert result["variants"]["ptq-q4_0"]["token_table"]["type"] == "Q8_0"
+        tok = result["tok"]
+        assert tok["lines"] == 565 and tok["template_parity"] == {**tok["template_parity"], "identical": 3, "of": 3}
+        assert tok["sentencepiece_parity"] == {"lines": 565, "identical": 565}
+        assert tok["fertility"]["all"]["roundtrip"] == 565
+        assert result["ppl"]["float"]["chunks_match"] is True
+        for name in ("ptq-q4_0", "ptq-q4_k_m", "qat-q4_0", "qat-official"):
+            row = result["ppl"][name]
+            assert row["kld"] > 0 and 0 < row["same_top"] <= 1 and row["bits_per_syllable"] > 0
+            assert result["variants"][name]["peak_rss"] > 0
+            assert result["banter"][name]["deploy"]["settings_match"] is True
+            assert result["banter"][name]["raw"]["settings_match"] is True
+            assert result["banter"][name]["deploy"]["conversations"] == 12
+        report = (dry / "stage0" / "stage0.md").read_text(encoding="utf-8")
+        assert "DRY RUN" in report and "## 6. Banter baseline" in report
+    finally:
+        shutil.rmtree(dry, ignore_errors=True)

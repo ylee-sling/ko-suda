@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ko-suda"
+version = "0.1.0"
+description = "ko-suda: a Korean ~1B on-device casual chat model for llama.cpp (training and evaluation pipeline)"
+readme = "README.md"
+license = "Apache-2.0"
+authors = [{ name = "Yeonseok Lee", email = "ylee@sling.ai.kr" }]
+requires-python = ">=3.12"
+keywords = ["korean", "on-device", "llama.cpp", "gguf", "quantization", "chat"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+# The measures and the engine client need only the standard library. Converting, quantising and the block
+# comparison run in an environment that already has torch and transformers (on the server: the shared .venv).
+dependencies = []
+
+[project.optional-dependencies]
+models = ["torch>=2.14", "transformers>=5.21", "safetensors", "huggingface_hub", "numpy", "sentencepiece"]
+dev = ["pytest>=9", "ruff>=0.16"]
+
+[project.urls]
+Repository = "https://github.com/ylee-sling/ko-suda"
+
+[tool.setuptools.packages.find]
+include = ["ko_suda*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["docs", "runs"]
+
+[tool.ruff.lint]
+select = ["F", "E9", "B", "PLE", "PLW", "UP", "I"]
+ignore = ["PLW2901"]
