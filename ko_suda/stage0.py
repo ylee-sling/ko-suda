@@ -25,12 +25,14 @@ hashed against the Hub; the model cards and the Gemma terms pages are archived w
 that fails writes ``failed.json`` and the rest run:
 
 - cpu: ``tok`` (tokenizer fertility on the probes, the corpus's tokens, template and tokenizer parity),
-  ``rss/V`` (peak resident memory of a server with one slot of the registered context, filled),
-  ``ppl/V`` (``llama-perplexity`` on the probe corpus; the quantised files against their float file's logits),
-  ``speed-cpu/V`` (greedy decoding, one slot);
+  ``rss/V`` and ``rss/V@MODE`` (peak resident memory of a server with one slot of the registered context, filled,
+  in each of llama.cpp's load modes of ``LOAD_MODES``), ``ppl/V`` (``llama-perplexity`` on the probe corpus; the
+  quantised files against their float file's logits), ``speed-cpu/V`` and ``speed-cpu/V@no-repack`` (greedy
+  decoding, one slot, with and without the CPU's weight repacking);
 - gpu: ``speed-gpu/V`` and ``banter/V/SAMPLER`` (the scripted multi-turn baseline, ``chat_metrics``).
 
-``read`` applies gates S and M and writes the tables that the author pastes back.
+``read`` applies gates S and M and writes the tables that the author pastes back. Gate M passes a file if its peak
+resident memory is under the cap in at least one load mode (the author's decision S14, 6 December 2026).
 """
 
 from __future__ import annotations
@@ -53,8 +55,8 @@ from ko_suda import korean
 from ko_suda.common import DATA, file_sha256, read_jsonl, run_logged, utc_now, write_json, write_jsonl
 from ko_suda.stats import bootstrap, ratio_of_sums
 
-__all__ = ["LLAMA_COMMIT", "LLAMA_TAG", "REPOS", "RSS_CAP", "SIZE_CAP", "VARIANTS", "Plan", "parse_kld",
-           "parse_ppl", "read_stage0", "render", "scored_text"]
+__all__ = ["BUSY_MIB", "LLAMA_COMMIT", "LLAMA_TAG", "LOAD_MODES", "REPOS", "RSS_CAP", "SIZE_CAP", "VARIANTS", "Plan",
+           "gate_m", "gpu_guard", "parse_kld", "parse_ppl", "read_stage0", "render", "scored_text"]
 
 LLAMA_TAG = "b13002"
 LLAMA_COMMIT = "e339c7d31d5c8eeba9d874277289071a4600c6f3"
@@ -69,6 +71,15 @@ TERMS = {
 }
 SIZE_CAP = 900_000_000                       # gate S: bytes of the GGUF file
 RSS_CAP = 1_500_000_000                      # gate M: bytes of peak resident memory at the registered context
+# llama.cpp's load modes at b13002 (docs/stage0.md, S14 and Section 5.2). By default the model file is memory-mapped
+# and the CPU backend repacks the weights of its matrix products into a layout of its own: the loader copies them
+# out of the mapping and leaves the mapped pages resident, so the weights are held twice.
+LOAD_MODES: dict[str, tuple[str, ...]] = {
+    "default": (),                           # the file memory-mapped, the CPU's weights repacked
+    "no-mmap": ("-lm", "none"),              # the file read into memory, the CPU's weights repacked
+    "no-repack": ("-nr",),                   # the file memory-mapped, no repacking
+}
+BUSY_MIB = 1_024                             # GPU memory in use above which a GPU cell does not start (env.sh too)
 # name -> (role, the float file its logits are compared with, whether it could ship)
 VARIANTS: dict[str, tuple[str, str | None, bool]] = {
     "float": ("the released checkpoint at BF16", None, False),
@@ -338,13 +349,19 @@ def _cell(run: Path, name: str, work: Callable[[Path], dict[str, Any]]) -> bool:
     return True
 
 
-def _server_config(side: Mapping[str, Any], model: str, plan: Plan, parallel: int = 1) -> Any:
+def _server_config(side: Mapping[str, Any], model: str, plan: Plan, parallel: int = 1,
+                   extra: Sequence[str] = ()) -> Any:
     from ko_suda.engine import ServerConfig
 
     gpu = bool(side.get("gpu"))
     return ServerConfig(binary_dir=side["dir"], model=model, gpu=gpu, threads=None if gpu else plan.threads,
-                        context=plan.context * parallel, parallel=parallel,
+                        context=plan.context * parallel, parallel=parallel, extra=tuple(extra),
                         env=tuple(sorted((side.get("env") or {}).items())))
+
+
+def _label(name: str, mode: str) -> str:
+    """A cell's label for a file in a load mode: the file's name in the default mode, ``name@mode`` otherwise."""
+    return name if mode == "default" else f"{name}@{mode}"
 
 
 def _piece_bytes(piece: Any) -> bytes:
@@ -407,9 +424,11 @@ def tok_cell(out: Path, side: Mapping[str, Any], info: Mapping[str, Any], probes
             "build_info": props.get("build_info")}
 
 
-def rss_cell(out: Path, side: Mapping[str, Any], model: str, corpus_ids: Sequence[int], plan: Plan) -> dict[str, Any]:
-    """Peak resident memory of a CPU server with one slot of ``plan.context`` tokens after a request that fills
-    the context (the corpus's tokens, repeated if short, then a short greedy completion)."""
+def rss_cell(out: Path, side: Mapping[str, Any], model: str, corpus_ids: Sequence[int], plan: Plan,
+             mode: str = "default") -> dict[str, Any]:
+    """Peak resident memory of a CPU server in one of ``LOAD_MODES``, with one slot of ``plan.context`` tokens,
+    after a request that fills the context (the corpus's tokens, repeated if short, then a short greedy
+    completion)."""
     from ko_suda.engine import Server
 
     want = plan.context - plan.rss_predict - 8
@@ -417,15 +436,15 @@ def rss_cell(out: Path, side: Mapping[str, Any], model: str, corpus_ids: Sequenc
     while len(ids) < want:
         ids += list(corpus_ids[1:])
     ids = ids[:want]
-    with Server(_server_config(side, model, plan), out / "server.log") as server:
+    with Server(_server_config(side, model, plan, extra=LOAD_MODES[mode]), out / "server.log") as server:
         loaded = server.memory()
         reply = server.complete(ids, plan.rss_predict, "greedy")
         after = server.memory()
         slot = server.props().get("default_generation_settings", {}).get("n_ctx")
     if "VmHWM" not in after:
         raise RuntimeError("this system gives no VmHWM in /proc/<pid>/status")
-    return {"model": model, "bytes": Path(model).stat().st_size, "slot_context": slot,
-            "prompt_tokens": len(ids), "prompt_n": reply["prompt_n"], "predicted_n": reply["predicted_n"],
+    return {"model": model, "mode": mode, "flags": list(LOAD_MODES[mode]), "bytes": Path(model).stat().st_size,
+            "slot_context": slot, "prompt_tokens": len(ids), "prompt_n": reply["prompt_n"], "predicted_n": reply["predicted_n"],
             "after_load": loaded, "after_request": after, "peak_rss": after["VmHWM"]}
 
 
@@ -512,9 +531,9 @@ def ppl_cell(out: Path, side: Mapping[str, Any], model: str, base_logits: Path |
 
 
 def speed_cell(out: Path, side: Mapping[str, Any], model: str, probes: Mapping[str, Any], plan: Plan, count: int,
-               n_predict: int, reverse: bool = False) -> dict[str, Any]:
-    """Greedy decoding of the speed prompts on one slot: per prompt, the engine's own timings and the Hangul
-    syllables of what it wrote. A warm-up request is not recorded."""
+               n_predict: int, reverse: bool = False, mode: str = "default") -> dict[str, Any]:
+    """Greedy decoding of the speed prompts on one slot in one of ``LOAD_MODES``: per prompt, the engine's own
+    timings and the Hangul syllables of what it wrote. A warm-up request is not recorded."""
     from ko_suda.engine import Server, server_version
     from ko_suda.prompting import chat_messages
 
@@ -523,7 +542,7 @@ def speed_cell(out: Path, side: Mapping[str, Any], model: str, probes: Mapping[s
     if reverse:
         prompts = prompts[::-1]
     records = []
-    with Server(_server_config(side, model, plan), out / "server.log") as server:
+    with Server(_server_config(side, model, plan, extra=LOAD_MODES[mode]), out / "server.log") as server:
         tokenised = [(pid, server.chat_ids(chat_messages(None, [(text, None)]))) for pid, text in prompts]
         server.complete(tokenised[0][1], 8, "greedy")
         for pid, ids in tokenised:
@@ -532,7 +551,8 @@ def speed_cell(out: Path, side: Mapping[str, Any], model: str, probes: Mapping[s
             records.append({"id": pid, **reply, "syllables": korean.count_syllables(reply["content"])})
     write_jsonl(out / "records.jsonl", records)
     return {"model": model, "prompts": len(records), "n_predict": n_predict, "backend": side.get("backend"),
-            "threads": None if side.get("gpu") else plan.threads, "llama_cpp": server_version(side["dir"])}
+            "mode": mode, "flags": list(LOAD_MODES[mode]), "threads": None if side.get("gpu") else plan.threads,
+            "llama_cpp": server_version(side["dir"])}
 
 
 def banter_cell(out: Path, side: Mapping[str, Any], model: str, probes: Mapping[str, Any], plan: Plan,
@@ -594,16 +614,45 @@ def banter_cell(out: Path, side: Mapping[str, Any], model: str, probes: Mapping[
             "parallel": plan.parallel, "backend": side.get("backend"), "llama_cpp": version}
 
 
-def gpu_holders() -> list[str] | None:
-    """Processes that hold GPU memory, as ``nvidia-smi`` lists them (None where there is no ``nvidia-smi``)."""
+def gpu_memory() -> tuple[int, list[str]] | None:
+    """MiB of memory in use on the first GPU and the processes that hold GPU memory, as ``nvidia-smi`` lists them
+    (None where there is no ``nvidia-smi`` or it does not answer)."""
     try:
-        done = subprocess.run(["nvidia-smi", "--query-compute-apps=pid,process_name,used_memory",
+        used = subprocess.run(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
+                              capture_output=True, text=True, timeout=30, check=False)
+        apps = subprocess.run(["nvidia-smi", "--query-compute-apps=pid,process_name,used_memory",
                                "--format=csv,noheader"], capture_output=True, text=True, timeout=30, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return None
-    if done.returncode != 0:
+    first = used.stdout.strip().splitlines()[:1] if used.returncode == 0 else []
+    if not first or not first[0].strip().isdigit():
         return None
-    return [line.strip() for line in done.stdout.splitlines() if line.strip()]
+    holders = [line.strip() for line in apps.stdout.splitlines() if line.strip()] if apps.returncode == 0 else []
+    return int(first[0].strip()), holders
+
+
+def gpu_guard(query: Callable[[], tuple[int, list[str]] | None] = gpu_memory,
+              environ: Mapping[str, str] = os.environ, attempts: int = 16,
+              sleep: Callable[[float], None] = time.sleep) -> str:
+    """Before each GPU cell, env.sh's rule: the L4 is free if less than ``BUSY_MIB`` MiB of its memory is in use.
+    Asked ``attempts`` times 2 s apart (a server that has just exited may take a moment to release its memory)
+    before the GPU cells stop with SystemExit. ``ALLOW_BUSY_GPU=1`` skips the check. Returns what was found."""
+    if environ.get("ALLOW_BUSY_GPU") == "1":
+        return "not checked (ALLOW_BUSY_GPU=1)"
+    used, holders = 0, []
+    for attempt in range(max(1, attempts)):
+        found = query()
+        if found is None:
+            return "not checked (no answer from nvidia-smi)"
+        used, holders = found
+        if used < BUSY_MIB:
+            return f"{used} MiB in use"
+        if attempt + 1 < attempts:
+            sleep(2.0)
+    raise SystemExit(f"another process holds {used} MiB of GPU memory ("
+                     + ("; ".join(holders) if holders else "nvidia-smi lists no process")
+                     + "): the GPU cells stop here and the finished ones are kept (nvidia-smi, tmux ls); "
+                     "ALLOW_BUSY_GPU=1 starts them anyway")
 
 
 def cells(args: argparse.Namespace) -> int:
@@ -633,8 +682,9 @@ def cells(args: argparse.Namespace) -> int:
             raise SystemExit("the tok cell did not finish: the other CPU cells need the corpus's tokens")
         corpus_ids = json.loads(tokens_file.read_text())["ids"]
         for name in candidates:
-            ok &= _cell(run, f"rss/{name}", lambda out, name=name: rss_cell(out, side, variants[name]["gguf"],
-                                                                         corpus_ids, plan))
+            for mode in LOAD_MODES:
+                ok &= _cell(run, f"rss/{_label(name, mode)}", lambda out, name=name, mode=mode: rss_cell(
+                    out, side, variants[name]["gguf"], corpus_ids, plan, mode))
         order = [n for n in variants if variants[n]["base"] is None] + [n for n in variants if variants[n]["base"]]
         for name in order:
             base = variants[name]["base"]
@@ -650,20 +700,21 @@ def cells(args: argparse.Namespace) -> int:
         if all((run / "cells" / "ppl" / n / ".done").exists() for n in variants):
             for name in variants:                               # about half a megabyte per scored token
                 (run / "cells" / "ppl" / name / "base.logits").unlink(missing_ok=True)
-        timed = [*candidates, candidates[0] + "@repeat"] if candidates else []
+        # Each file in the default mode, then without repacking, then the first file again (the drift).
+        timed = [*candidates, *(_label(n, "no-repack") for n in candidates), *(f"{candidates[0]}@repeat"
+                                                                             for _ in candidates[:1])]
         for label in timed:
             name = label.split("@")[0]
-            ok &= _cell(run, f"speed-cpu/{label}", lambda out, name=name, label=label: speed_cell(
+            mode = "no-repack" if label.endswith("@no-repack") else "default"
+            ok &= _cell(run, f"speed-cpu/{label}", lambda out, name=name, label=label, mode=mode: speed_cell(
                 out, side, variants[name]["gguf"], probes, plan, plan.cpu_speed_prompts, plan.cpu_speed_predict,
-                reverse="@" in label))
+                reverse=label.endswith("@repeat"), mode=mode))
     else:
         stand_in = bool(side.get("stands_in"))
 
         def guard() -> None:
-            holders = None if stand_in or not side.get("gpu") else gpu_holders()
-            if holders:
-                raise SystemExit("another process holds GPU memory (" + "; ".join(holders) + "): the GPU cells "
-                                 "stop here; the finished ones are kept (nvidia-smi, tmux ls)")
+            if not stand_in and side.get("gpu"):
+                gpu_guard()
 
         timed = ["float", *candidates, candidates[0] + "@repeat"] if candidates else ["float"]
         for label in timed:
@@ -673,7 +724,7 @@ def cells(args: argparse.Namespace) -> int:
             guard()
             ok &= _cell(run, f"speed-gpu/{label}", lambda out, name=name, label=label: speed_cell(
                 out, side, variants[name]["gguf"], probes, plan, plan.speed_prompts, plan.speed_predict,
-                reverse="@" in label))
+                reverse=label.endswith("@repeat")))
         for name in BANTER_VARIANTS:
             if name not in variants:
                 continue
@@ -739,6 +790,17 @@ def _speed(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
             "stopped": sum(1 for r in records if r["stop_type"] == "eos")}
 
 
+def gate_m(peaks: Mapping[str, int | None]) -> bool | None:
+    """Gate M (S14): True if the peak resident memory of at least one load mode of ``LOAD_MODES`` is at most
+    ``RSS_CAP``; False if every mode is measured and above it; None (not read) otherwise."""
+    measured = {mode: peaks.get(mode) for mode in LOAD_MODES}
+    if any(value is not None and value <= RSS_CAP for value in measured.values()):
+        return True
+    if all(value is not None for value in measured.values()):
+        return False
+    return None
+
+
 def read_stage0(run: Path) -> dict[str, Any]:
     """Everything Stage 0 reads (docs/stage0.md, Section 6), from the cells that are done."""
     from ko_suda.chat_metrics import summarize
@@ -761,14 +823,24 @@ def read_stage0(run: Path) -> dict[str, Any]:
                        for key, v in info.get("verified", {}).items()}
     for name, v in variants.items():
         inv = info["inventory"][name]
-        rss = _cell_json(run, f"rss/{name}") if v["candidate"] else None
+        memory: dict[str, Any] = {}
+        if v["candidate"]:
+            for mode in LOAD_MODES:
+                cell = _cell_json(run, f"rss/{_label(name, mode)}")
+                memory[mode] = None if cell is None else {
+                    "peak": cell["peak_rss"], "anon": cell["after_request"].get("RssAnon"),
+                    "file": cell["after_request"].get("RssFile"), "prompt_n": cell["prompt_n"],
+                    "flags": cell.get("flags")}
+        peaks = {mode: (m["peak"] if m else None) for mode, m in memory.items()}
+        lowest = min(((peak, mode) for mode, peak in peaks.items() if peak is not None), default=(None, None))
         row = {"role": v["role"], "candidate": v["candidate"], "bytes": v["bytes"],
                "types": {k: t["bytes"] for k, t in inv["types"].items()}, "token_table": inv["token_table"],
                "bits_per_weight": inv["bits_per_weight"], "elements": inv["elements"],
                "S": v["bytes"] <= SIZE_CAP if v["candidate"] else None,
-               "peak_rss": rss["peak_rss"] if rss else None, "rss_parts": rss["after_request"] if rss else None,
-               "rss_prompt_n": rss["prompt_n"] if rss else None,
-               "M": rss["peak_rss"] <= RSS_CAP if rss else None}
+               "memory": memory or None, "peak_rss": peaks.get("default"), "lowest_rss": lowest[0],
+               "lowest_mode": lowest[1],
+               "modes_passing": [mode for mode, peak in peaks.items() if peak is not None and peak <= RSS_CAP],
+               "M": gate_m(peaks) if v["candidate"] else None}
         out["variants"][name] = row
     tok = _cell_json(run, "tok")
     scored = None
@@ -796,15 +868,16 @@ def read_stage0(run: Path) -> dict[str, Any]:
         out["ppl"][name] = row
     for device in ("cpu", "gpu"):
         table: dict[str, Any] = {}
-        for label in [*variants, *(f"{n}@repeat" for n in variants)]:
+        for label in [*variants, *(f"{n}@no-repack" for n in variants), *(f"{n}@repeat" for n in variants)]:
             cell = _cell_json(run, f"speed-{device}/{label}")
             if cell:
                 table[label] = {**_speed(read_jsonl(run / "cells" / f"speed-{device}/{label}" / "records.jsonl")),
-                                "backend": cell.get("backend"), "threads": cell.get("threads")}
-        for label, row in table.items():
+                                "backend": cell.get("backend"), "threads": cell.get("threads"),
+                                "mode": cell.get("mode", "default")}
+        for label, row in table.items():           # @repeat: the drift; @no-repack: what repacking buys
             first = label.split("@")[0]
             if "@" in label and first in table and row["tok_s"] and table[first]["tok_s"]:
-                row["over_first"] = row["tok_s"]["point"] / table[first]["tok_s"]["point"]
+                row["over_default"] = row["tok_s"]["point"] / table[first]["tok_s"]["point"]
         if table:
             out["speed"][device] = table
     conversations: dict[tuple[str, str], list[dict[str, Any]]] = {}
@@ -825,18 +898,20 @@ def read_stage0(run: Path) -> dict[str, Any]:
     out["against_float"] = {name: _paired(conversations[(name, "deploy")], conversations[("float", "deploy")])
                             for name in variants if name != "float" and (name, "deploy") in conversations
                             and ("float", "deploy") in conversations}
-    names = ["tok"] + [f"rss/{n}" for n, v in variants.items() if v["candidate"]] + [f"ppl/{n}" for n in variants]
-    names += [f"banter/{n}/{s}" for n in BANTER_VARIANTS if n in variants for s in ("deploy", "raw")]
     shipping = [n for n, v in variants.items() if v["candidate"]]
     again = [shipping[0] + "@repeat"] if shipping else []
-    names += [f"speed-cpu/{n}" for n in [*shipping, *again]]
+    names = ["tok"] + [f"rss/{_label(n, mode)}" for n in shipping for mode in LOAD_MODES]
+    names += [f"ppl/{n}" for n in variants]
+    names += [f"speed-cpu/{n}" for n in [*shipping, *(_label(n, "no-repack") for n in shipping), *again]]
     names += [f"speed-gpu/{n}" for n in ["float", *shipping, *again]]
+    names += [f"banter/{n}/{s}" for n in BANTER_VARIANTS if n in variants for s in ("deploy", "raw")]
     out["cells"] = {name: _state(run, name) for name in names}
-    passing = [n for n, v in out["variants"].items() if v["candidate"] and v["S"] and v["M"]]
-    unread = [n for n, v in out["variants"].items() if v["candidate"] and v["M"] is None]
     shipped = {n: v for n, v in out["variants"].items() if v["candidate"]}
+    passing = [n for n, v in shipped.items() if v["S"] and v["M"]]
+    unread = [n for n, v in shipped.items() if v["S"] and v["M"] is None]      # a file over S is out either way
     out["gates"] = {"L": out["license"]["archived"], "S": {n: v["S"] for n, v in shipped.items()},
-                    "M": {n: v["M"] for n, v in shipped.items()}, "passing": passing,
+                    "M": {n: v["M"] for n, v in shipped.items()},
+                    "M_modes": {n: v["modes_passing"] for n, v in shipped.items()}, "passing": passing,
                     "verdict": ("go" if passing else "not read" if unread else "stop")}
     return out
 
@@ -934,13 +1009,24 @@ def render(result: Mapping[str, Any]) -> str:
                      + (f"last modified {page.get('last_modified')}, retrieved {page.get('retrieved')}"
                         if page.get("ok") else str(page.get("error"))) + " |")
     lines += ["", "## 2. Files (gate S: at most 900.0 MB) and memory (gate M: at most 1,500.0 MB peak RSS)", "",
-              "| file | MB | S | bits/weight | token table | bytes by type (MB) | peak RSS MB | M |",
-              "|---|---|---|---|---|---|---|---|"]
+              "| file | MB | S | bits/weight | token table | bytes by type (MB) |", "|---|---|---|---|---|---|"]
     for name, v in result["variants"].items():
         types = ", ".join(f"{k} {b / 1e6:,.1f}" for k, b in sorted(v["types"].items(), key=lambda kv: -kv[1]))
         table = v["token_table"]["type"] if v["token_table"] else "--"
         lines.append(f"| {name} | {_mb(v['bytes'])} | {_gate(v['S'])} | {_n(v['bits_per_weight'], 2)} | {table} | "
-                     f"{types} | {_mb(v['peak_rss'])} | {_gate(v['M'])} |")
+                     f"{types} |")
+    lines += ["", "Peak resident memory (VmHWM) in MB at the registered context, and its anonymous and file-backed "
+              "parts after the request; M passes if any load mode is at most 1,500.0 MB (S14):", "",
+              "| file | " + " | ".join(LOAD_MODES) + " | M | passing modes |", "|---|" + "---|" * (len(LOAD_MODES) + 2)]
+
+    def held(m: Mapping[str, Any] | None) -> str:
+        return "--" if not m else f"{_mb(m['peak'])} (anon {_mb(m['anon'])}, file {_mb(m['file'])})"
+
+    for name, v in result["variants"].items():
+        if v["candidate"]:
+            memory = v["memory"] or {}
+            lines.append(f"| {name} | " + " | ".join(held(memory.get(mode)) for mode in LOAD_MODES)
+                         + f" | {_gate(v['M'])} | {', '.join(v['modes_passing']) or '--'} |")
     if result["checks"]:
         lines += ["", "Q4_0 blocks of a file that are Q4_0 of its checkpoint (reference quantiser):", ""]
         for name, check in result["checks"].items():
@@ -976,15 +1062,17 @@ def render(result: Mapping[str, Any]) -> str:
                    f"{_n(p['kld_p99'], 4)} | {_n(p['same_top'] * 100, 2)}% ± {_n(p['same_top_unc'] * 100, 2)} |"
                    if p.get("kld") is not None else "-- | -- | -- | -- |"))
     if result["speed"]:
-        lines += ["", "## 5. Decoding speed (greedy, one slot)"]
+        lines += ["", "## 5. Decoding speed (greedy, one slot)", "",
+                  "`@no-repack`: the same file with the CPU's weight repacking off; `@repeat`: the first file again "
+                  "at the end, prompts reversed (the drift). Both are read against the file's default run."]
     for device, table in result["speed"].items():
         lines += ["", f"### {device}", "",
-                  "| file | backend | prompts | tokens | tok/s | syllables/s | prompt tok/s | over first run |",
+                  "| file | backend | prompts | tokens | tok/s | syllables/s | prompt tok/s | over default run |",
                   "|---|---|---|---|---|---|---|---|"]
         for label, s in table.items():
             where = s["backend"] if s["threads"] is None else f"{s['backend']}, {s['threads']} threads"
             lines.append(f"| {label} | {where} | {s['prompts']} | {s['tokens']} | {_ci(s['tok_s'], 1)} | "
-                         f"{_ci(s['syllables_s'], 1)} | {_n(s['prompt_tok_s'], 0)} | {_n(s.get('over_first'))} |")
+                         f"{_ci(s['syllables_s'], 1)} | {_n(s['prompt_tok_s'], 0)} | {_n(s.get('over_default'))} |")
     if result["banter"]:
         lines += ["", f"## 6. Banter baseline ({plan['turns']} scripted turns; rates in % with 95% intervals over "
                   "scripts)"]

@@ -46,6 +46,7 @@ KO_SUDA_LLAMA="${KO_SUDA_LLAMA:-$HOME/chat-VPA/runs/assets/llama.cpp}"
 export REQUIRE_GPU="${REQUIRE_GPU:-1}"
 ALLOW_BUSY_GPU="${ALLOW_BUSY_GPU:-0}"
 ALLOW_OTHER_TMUX="${ALLOW_OTHER_TMUX:-0}"
+export ALLOW_BUSY_GPU ALLOW_OTHER_TMUX        # the GPU check before each GPU cell reads ALLOW_BUSY_GPU too
 
 log() { echo "[$(date '+%F %T')] $*"; }
 die() { echo "error: $*" >&2; exit 1; }

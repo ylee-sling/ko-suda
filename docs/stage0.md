@@ -1,9 +1,9 @@
 # Stage 0: baseline audit of Gemma 3 1B (pre-registration)
 
 Status: **registered on 6 December 2026, built and dry-run in the sandbox, not yet run on the server.** The author
-confirmed the scope and decisions S1 to S9 on 6 December 2026 (Section 2), and S10 to S13, made while building
-it, later the same day. After the run this document is frozen: a later change is a deviation recorded in
-Section 10.
+confirmed the scope and decisions S1 to S9 on 6 December 2026 (Section 2), S10 to S13, made while building it,
+later the same day, and S14 (how gate M is read) after a measurement in the sandbox (Section 5.2). After the run
+this document is frozen: a later change is a deviation recorded in Section 10.
 
 Every number in this document says what it is: *measured* (by which run), *reported* (by which source) or
 *predicted* (by which reasoning). Nothing about Gemma 3 1B is measured yet.
@@ -51,6 +51,12 @@ Made while building, and confirmed by the author on 6 December 2026 as written:
 | S12 | **The probes are written for this repository** (`data/probes/`, Apache-2.0): 189 casual lines and 60 banter scripts (376 distinct user turns). | S6 and the data policy: no public dataset is used. The text was written by the assistant, not collected from people: a language model predicts such text more easily than human chat, so the bits per syllable here are a fixed yardstick for comparing files and stages, not a figure to compare with the literature. The author is a native speaker and can replace lines before the run; after it they are frozen. |
 | S13 | **Thresholds of the banter measures** (Section 5.5): near duplicate 0.8, echo 0.5, at most 3 sentences and 120 characters, internal loop 0.5, reply budget 96 tokens. | Fixed before any real transcript is seen. |
 
+Decided by the author on 6 December 2026, after the sandbox measurement of Section 5.2:
+
+| | Decision | Why |
+|---|---|---|
+| S14 | **Gate M reads three load modes.** Each file's peak memory is measured in llama.cpp's default mode (the file memory-mapped, the CPU's weights repacked), with mmap off (`-lm none`) and with repacking off (`-nr`); M passes if any of the three is at most 1.5 × 10^9 bytes. CPU speed is measured with and without repacking. Stage 2 fixes the app's mode and confirms it on the phones. | At `b13002` the default mode holds the repacked weights twice (Section 5.2). A gate on the default alone would read a duplicate that the app can avoid. |
+
 ## 3. Files, sources and gate L
 
 | Name | What it is | Compared with | Could ship |
@@ -90,13 +96,18 @@ One server per cell; `-fa off`, no prompt cache, as chat-VPA's cells.
 | Part | Cells | Build | *Predicted* time |
 |---|---|---|---|
 | models | lookups, about 5 GB of downloads, hashes, 2 conversions, 3 quantisations, inventories, block checks | CPU | 10 min the first time |
-| cpu | `tok`; `rss/V` for the 4 files that could ship; `ppl/V` for all 6; `speed-cpu/V` for the 4 plus a repeat of the first | CPU, 4 threads | 20 min |
+| cpu | `tok`; `rss/V` in the 3 load modes for the 4 files that could ship (12 cells); `ppl/V` for all 6; `speed-cpu/V` for the 4, the 4 again with repacking off, and a repeat of the first | CPU, 4 threads | 30 min |
 | gpu | `speed-gpu/V` for `float` and the 4, plus a repeat; `banter/V/deploy` and `banter/V/raw` for `float` and the 4 | CUDA | 30 min |
-| read | gates and tables | -- | under 1 min |
+| read | gates and tables | -- | 3 to 5 min |
 
-About **1 hour** in all (*predicted*: from chat-VPA's measured 127.5 tok/s of a larger model on this L4 and the
-cells' token counts; the CPU's share is the least certain). Disk: about 12 GB kept under `runs/assets/`, about
-2 GB more while the perplexity cells run. `check` asks for 20 GB free.
+About **1 hour 15 minutes** in all (*predicted*: from chat-VPA's measured 127.5 tok/s of a larger model on this
+L4 and the cells' token counts; the CPU's share is the least certain; `read` from 25 s for one deploy cell's
+summary, *measured* in the sandbox at the full size). Disk: about 12 GB kept under `runs/assets/`, about 2 GB more
+while the perplexity cells run. `check` asks for 20 GB free.
+
+Before the GPU part and before each GPU cell, the L4 must be free by `env.sh`'s rule: less than 1,024 MiB of its
+memory in use (`nvidia-smi`, asked again for up to 30 s), and no tmux session that is not ko-suda's before the
+part. `ALLOW_BUSY_GPU=1` and `ALLOW_OTHER_TMUX=1` override; both readings of speed assume they are not needed.
 
 The plan's sizes (`ko_suda.stage0.Plan`): context 2,048 per slot; 8 slots for banter; 60 scripts × 12 turns × 2
 seeds under `deploy` (1,440 replies per file) and the first 20 scripts × 1 seed under `raw` (240); reply budget
@@ -118,15 +129,37 @@ gives the line back.
   prompts of every cell are the engine's own rendering of the file's template, so a difference changes no
   result); the engine's ids against SentencePiece on Google's `tokenizer.model`.
 
-### 5.2 Memory (`rss/V`, gate M)
+### 5.2 Memory (`rss/V`, `rss/V@no-mmap`, `rss/V@no-repack`; gate M)
 
 A CPU server with one slot of 2,048 tokens and 4 threads; one request whose prompt fills the context (the probe
 corpus's first 1,976 tokens) and generates 64 tokens. Read: `VmHWM` of `/proc/<pid>/status`, the process's peak
-resident set, which includes the pages of the memory-mapped model file that were read.
+resident set, which includes the pages of a memory-mapped model file that were read; and the resident set's
+anonymous and file-backed parts after the request (`RssAnon`, `RssFile`).
+
+Each file is measured in the three load modes of llama.cpp `b13002` (S14):
+
+| Mode | Flags | What is held |
+|---|---|---|
+| default | none | the mapped file's pages as they are read, and a repacked copy of the weights of the CPU's matrix products |
+| no-mmap | `-lm none` | the file read into memory, the CPU's weights repacked; Gemma's tied token table twice (once to look tokens up, once repacked as the output layer) |
+| no-repack | `-nr` | the mapped file's pages only |
+
+Why three. At `b13002` the loader copies a repacked tensor out of the mapping and afterwards unmaps only the
+file's head before the first tensor that stays mapped and its tail after the last one
+(`src/llama-model-loader.cpp`, read on 6 December 2026). In Gemma 3's file the token table comes first and the
+output norm last, so the pages of every repacked tensor stay mapped and resident. *Measured* in the sandbox on
+6 December 2026 (2 cores with AVX-512, the release CPU build) on a mid-size stand-in with Gemma 3 1B's widths
+(hidden size 1,152, intermediate 6,912, 8 blocks, a 65,536-token table, random weights; a 193.5 MiB Q4_0 file,
+its token table in Q8_0 as `llama-quantize` stores the real one): peak 497.2 MiB in the default mode (286.8
+anonymous, 210.4 file-backed), 382.2 MiB with mmap off, 296.4 MiB with repacking off. *Predicted* for the real Q4_0
+file (about 714 MB) from those proportions: about 1.5 to 1.7 GB in the default mode, over the cap; about 1.1 to
+1.2 GB with mmap off; about 0.8 to 0.9 GB with repacking off. Repacking exists to make the CPU's matrix products
+faster, so the CPU's speed is read in both ways (Section 5.4).
 
 This is a Linux proxy for the phones, not a phone measurement: the server adds its own overhead, Android and iOS
-account for mapped files in their own ways, and a phone's per-app limit is not known here. The device check on
-the Galaxy and the iPhone SE is Stage 2's bundle.
+account for mapped files in their own ways (iOS does not count clean mapped pages against an app's limit), and a
+phone's per-app limit is not known here. Which mode the app uses is fixed in Stage 2 and checked on the Galaxy and
+the iPhone SE.
 
 ### 5.3 Bits per syllable and the cost of 4 bits (`ppl/V`)
 
@@ -152,6 +185,8 @@ for about five sentences, one user turn, no persona. A warm-up request is not re
 
 - **tok/s** = generated tokens after the first / the engine's own decode time, a ratio of sums over prompts,
   with a bootstrap interval over prompts. **syllables/s** = Hangul syllables written / the same time.
+- Each file that could ship is decoded on the CPU a second time with repacking off (`@no-repack`): its rate over
+  the file's default run is what repacking buys on this CPU.
 - The first file is run again last with the prompts reversed; its rate over the first run is the drift.
 - A speed names its device, build and thread count. The CPU cell is a server CPU: it is a proxy for the order of
   magnitude on a phone, not a phone number. The product's 15 to 25 tok/s target is read on the devices in Stage 2.
@@ -195,11 +230,12 @@ generator. The cell records the sampler the server says it used and whether it i
 | Gate | Rule | Kind |
 |---|---|---|
 | S | a file's size is at most 900,000,000 bytes | hard, per file |
-| M | its `rss` cell's `VmHWM` is at most 1,500,000,000 bytes | hard, per file |
+| M | the peak resident memory (`VmHWM`) of at least one of the three load modes is at most 1,500,000,000 bytes (S14); M fails if all three are read and above it | hard, per file |
 | L | the float model card and both terms pages are archived with their hashes | recorded |
 
 - **Verdict**: *go* if at least one of `ptq-q4_0`, `ptq-q4_k_m`, `qat-q4_0`, `qat-official` passes S and M;
-  *stop* if none does; *not read* while an `rss` cell is missing.
+  *stop* if none does; *not read* while a file that passes S has M neither passed nor failed (a mode missing).
+- The report names, for each file, the load modes under the cap; Stage 2 chooses among them.
 - Nothing else is a gate. No file is preferred here: which checkpoint Stage 1 starts from (the released one or
   the QAT one) and which format ships are Stage 1's and Stage 2's registrations, read from Sections 2 to 4 of the
   report. The starting assumption in `docs/plan.md` is the QAT checkpoint with Q4_0 if `qat-q4_0` passes S and M.
@@ -223,15 +259,18 @@ repository's place), with the CPU build in the GPU build's place and the GPU unt
 the builds. No number of it says anything about Gemma 3 1B.
 
 *Measured* in the sandbox on 6 December 2026 (2 CPU cores, Python 3.12, torch 2.15.0, transformers 5.26.0,
-llama.cpp `b13002` release CPU build): the dry run finished 32 of 32 cells in 77 s; the three block checks gave
+llama.cpp `b13002` release CPU build): the dry run finished 44 of 44 cells in 95 s; the three block checks gave
 1.0000 (4,352 of 4,352 blocks each); the engine's rendering of the stand-in template equalled the reference 3 of
-3 times and its ids SentencePiece's on 565 of 565 lines; the server reported the samplers asked for.
+3 times and its ids SentencePiece's on 565 of 565 lines; the server reported the samplers asked for; every load
+mode's flags reached the server. The stand-ins are too small (about 0.2 MB) to show the duplicate of Section 5.2:
+their peak memory is the server's own, about 32 MB in every mode.
 
 The `models` part as the server runs it (not the dry branch) is exercised in the tests against a local stand-in
 for the Hub and the terms pages (`tests/test_stage0_models.py`): the lookups, the pinned downloads, the licence
-archive, and the whole audit when Google's two QAT repositories are listed but refused (19 of 19 cells, the two
-PTQ files read, the report naming what was left out). The suite is 56 tests on Python 3.12 (*measured*, same
-sandbox); the 38 that need neither torch nor llama.cpp also pass on Python 3.13.
+archive, and the whole audit when Google's two QAT repositories are listed but refused (25 of 25 cells, the two
+PTQ files read, the report naming what was left out). The rule of gate M and the GPU check before each GPU cell
+are tested on their own. The suite is 59 tests on Python 3.12 (*measured*, same sandbox); the 41 that need neither
+torch nor llama.cpp also pass on Python 3.13.
 
 Not testable off the server: the Hub's real answers and the gated downloads, the conversion of the real
 checkpoints, the CUDA build, and every number.

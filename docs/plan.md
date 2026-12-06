@@ -61,6 +61,8 @@ syllable, the cost of 4 bits (float, PTQ Q4_0, PTQ Q4_K_M, Google's QAT Q4_0), d
 - Float against Q4_0 and Q4_K_M on Stage 0's readings and a judged non-inferiority test, with the block check.
 - If 4 bits cost too much: QAT recovery with the Q4_0 fake quantiser (`ko_suda/quant.py`); that path ships Q4_0.
 - Blind evaluation on the sealed suite; the author's own blind sheet.
+- The app's load mode (mmap, CPU weight repacking), from Stage 0's three memory readings and its CPU speeds with
+  and without repacking (`docs/stage0.md`, S14).
 - The bundle for the phones: the GGUF file with its hash, the sampler and template preset, the guardrail assets,
   a standard-library benchmark, build notes for iOS and Android, the licence and notice pack. The device gates
   (speed, memory on the Galaxy and the iPhone SE) are read there.

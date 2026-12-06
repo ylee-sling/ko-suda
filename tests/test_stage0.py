@@ -14,7 +14,19 @@ from pathlib import Path
 
 import pytest
 
-from ko_suda.stage0 import RSS_CAP, SIZE_CAP, VARIANTS, Plan, parse_kld, parse_ppl, scored_text
+from ko_suda.stage0 import (
+    BUSY_MIB,
+    LOAD_MODES,
+    RSS_CAP,
+    SIZE_CAP,
+    VARIANTS,
+    Plan,
+    gate_m,
+    gpu_guard,
+    parse_kld,
+    parse_ppl,
+    scored_text,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -95,6 +107,45 @@ def test_the_registered_plan_and_gates() -> None:
     assert dry.scripts < plan.scripts and dry.context < plan.context and dry.context % dry.parallel == 0
 
 
+def test_load_modes_are_llama_cpp_flags() -> None:
+    assert LOAD_MODES == {"default": (), "no-mmap": ("-lm", "none"), "no-repack": ("-nr",)}
+
+
+def test_gate_m_passes_on_any_mode_and_fails_only_when_every_mode_is_read() -> None:
+    over, under = RSS_CAP + 1, RSS_CAP
+    assert gate_m({"default": over, "no-mmap": over, "no-repack": under}) is True     # one mode is enough
+    assert gate_m({"default": under, "no-mmap": None, "no-repack": None}) is True     # even before the others
+    assert gate_m({"default": over, "no-mmap": over, "no-repack": over}) is False
+    assert gate_m({"default": over, "no-mmap": None, "no-repack": over}) is None      # one mode not read
+    assert gate_m({}) is None
+
+
+class FakeSmi:
+    """nvidia-smi's answers in turn: (MiB in use, holders) or None."""
+
+    def __init__(self, *answers: tuple[int, list[str]] | None) -> None:
+        self.answers, self.calls = list(answers), 0
+
+    def __call__(self) -> tuple[int, list[str]] | None:
+        self.calls += 1
+        return self.answers[min(self.calls, len(self.answers)) - 1]
+
+
+def test_gpu_guard_follows_env_sh() -> None:
+    naps: list[float] = []
+    quiet = FakeSmi((BUSY_MIB - 1, ["123, python, 600 MiB"]))     # under the threshold: env.sh's check passes too
+    assert gpu_guard(quiet, environ={}, sleep=naps.append) == f"{BUSY_MIB - 1} MiB in use" and quiet.calls == 1
+    releasing = FakeSmi((4_000, ["77, llama-server, 4000 MiB"]), (3, []))   # a server that has just exited
+    assert gpu_guard(releasing, environ={}, sleep=naps.append) == "3 MiB in use" and naps == [2.0]
+    busy = FakeSmi((9_000, ["42, python, 9000 MiB"]))
+    with pytest.raises(SystemExit, match="9000 MiB.*42, python"):
+        gpu_guard(busy, environ={}, attempts=3, sleep=naps.append)
+    assert busy.calls == 3
+    allowed = FakeSmi((9_000, []))
+    assert gpu_guard(allowed, environ={"ALLOW_BUSY_GPU": "1"}).startswith("not checked") and allowed.calls == 0
+    assert gpu_guard(FakeSmi(None), environ={}).startswith("not checked")
+
+
 def test_dry_run_end_to_end(llama: Path) -> None:
     """The whole pipeline on the stand-ins through the server's script: every cell done, the gates read."""
     pytest.importorskip("torch")
@@ -106,11 +157,13 @@ def test_dry_run_end_to_end(llama: Path) -> None:
                               text=True, timeout=1_800, check=False)
         assert done.returncode == 0, (done.stdout + done.stderr)[-4_000:]
         result = json.loads((dry / "stage0" / "stage0.json").read_text())
-        assert result["dry_run"] is True and len(result["cells"]) == 32
+        # 1 tok + 4 files x 3 load modes + 6 ppl + 9 CPU speed + 6 GPU speed + 10 banter cells
+        assert result["dry_run"] is True and len(result["cells"]) == 44
         assert set(result["cells"].values()) == {"done"}
         assert list(result["variants"]) == list(VARIANTS)
         assert result["gates"]["verdict"] == "go" and result["gates"]["L"] is False       # terms are not fetched dry
         assert set(result["gates"]["passing"]) == {"ptq-q4_0", "ptq-q4_k_m", "qat-q4_0", "qat-official"}
+        assert all(modes == list(LOAD_MODES) for modes in result["gates"]["M_modes"].values())
         # Each Q4_0 file is Q4_0 of the checkpoint it was made from, block for block.
         assert {name: check["equal_share"] for name, check in result["checks"].items()} == {
             "ptq-q4_0": 1.0, "qat-q4_0": 1.0, "qat-official": 1.0}
@@ -124,11 +177,15 @@ def test_dry_run_end_to_end(llama: Path) -> None:
         for name in ("ptq-q4_0", "ptq-q4_k_m", "qat-q4_0", "qat-official"):
             row = result["ppl"][name]
             assert row["kld"] > 0 and 0 < row["same_top"] <= 1 and row["bits_per_syllable"] > 0
-            assert result["variants"][name]["peak_rss"] > 0
+            memory = result["variants"][name]["memory"]
+            assert list(memory) == list(LOAD_MODES) and all(m["peak"] > 0 for m in memory.values())
+            assert memory["no-mmap"]["flags"] == ["-lm", "none"] and memory["no-repack"]["flags"] == ["-nr"]
+            assert memory["default"]["peak"] == result["variants"][name]["peak_rss"]
+            assert result["speed"]["cpu"][f"{name}@no-repack"]["mode"] == "no-repack"
             assert result["banter"][name]["deploy"]["settings_match"] is True
             assert result["banter"][name]["raw"]["settings_match"] is True
             assert result["banter"][name]["deploy"]["conversations"] == 12
         report = (dry / "stage0" / "stage0.md").read_text(encoding="utf-8")
-        assert "DRY RUN" in report and "## 6. Banter baseline" in report
+        assert "DRY RUN" in report and "## 6. Banter baseline" in report and "passing modes" in report
     finally:
         shutil.rmtree(dry, ignore_errors=True)

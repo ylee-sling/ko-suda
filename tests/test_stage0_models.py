@@ -128,10 +128,12 @@ def test_the_audit_runs_without_the_qat_repositories(tmp_path: Path, llama: Path
         args = argparse.Namespace(run=run, backend=backend, device=device, dry=True, threads=None)
         assert stage0.cells(args) == 0
     result = stage0.read_stage0(run)
-    # 1 tok + 2 rss + 3 ppl + 3 CPU speed + 4 GPU speed + 6 banter cells
-    assert set(result["cells"].values()) == {"done"} and len(result["cells"]) == 19
+    # 1 tok + 2 files x 3 load modes + 3 ppl + 5 CPU speed + 4 GPU speed + 6 banter cells
+    assert set(result["cells"].values()) == {"done"} and len(result["cells"]) == 25
+    every = ["default", "no-mmap", "no-repack"]
     assert result["gates"] == {"L": True, "S": {"ptq-q4_0": True, "ptq-q4_k_m": True},
                                "M": {"ptq-q4_0": True, "ptq-q4_k_m": True},
+                               "M_modes": {"ptq-q4_0": every, "ptq-q4_k_m": every},
                                "passing": ["ptq-q4_0", "ptq-q4_k_m"], "verdict": "go"}
     assert list(result["banter"]) == ["float", "ptq-q4_0", "ptq-q4_k_m"]
     assert set(result["against_float"]) == {"ptq-q4_0", "ptq-q4_k_m"}
