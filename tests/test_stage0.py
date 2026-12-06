@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -146,12 +147,14 @@ def test_gpu_guard_follows_env_sh() -> None:
     assert gpu_guard(FakeSmi(None), environ={}).startswith("not checked")
 
 
-def test_dry_run_end_to_end(llama: Path) -> None:
-    """The whole pipeline on the stand-ins through the server's script: every cell done, the gates read."""
+def test_dry_run_end_to_end(llama_backend: Path) -> None:
+    """The whole pipeline on the stand-ins through the machine's script: every cell done, the gates read, the
+    builds and the machine recorded."""
     pytest.importorskip("torch")
     pytest.importorskip("sentencepiece")
     dry = ROOT / "runs" / f"dry-test-{os.getpid()}"
-    env = {**os.environ, "PY": sys.executable, "KO_SUDA_LLAMA": str(llama), "DRY": str(dry)}
+    resolved = json.loads(llama_backend.read_text())
+    env = {**os.environ, "PY": sys.executable, "KO_SUDA_LLAMA_CPP": resolved["root"], "DRY": str(dry)}
     try:
         done = subprocess.run(["bash", "scripts/ncp/stage0.sh", "dry"], cwd=ROOT, env=env, capture_output=True,
                               text=True, timeout=1_800, check=False)
@@ -187,5 +190,11 @@ def test_dry_run_end_to_end(llama: Path) -> None:
             assert result["banter"][name]["deploy"]["conversations"] == 12
         report = (dry / "stage0" / "stage0.md").read_text(encoding="utf-8")
         assert "DRY RUN" in report and "## 6. Banter baseline" in report and "passing modes" in report
+        # The run's record: the builds it used, the CPU build standing in for the GPU's, and this machine.
+        record = json.loads((dry / "stage0" / "backend.json").read_text())
+        assert record["cpu"]["dir"] == resolved["cpu"]["dir"] and record["gpu"]["dir"] == resolved["cpu"]["dir"]
+        assert record["gpu"]["stands_in"] and record["src"]["dir"] == resolved["src"]["dir"]
+        assert record["machine"]["hostname"] == socket.gethostname()
+        assert f"Machine: {socket.gethostname()};" in report and f"CPU build: {resolved['cpu']['dir']};" in report
     finally:
         shutil.rmtree(dry, ignore_errors=True)

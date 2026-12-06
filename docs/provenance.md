@@ -18,8 +18,8 @@ and chat-VPA itself is unchanged.
 | `ko_suda/stats.py` | `chat_vpa/e2_qat_bench.py`: `paired_speedup` | generalised to any statistic over units |
 | `ko_suda/tiny.py` | the idea of `e2_qat_stage0.build_tiny` | rewritten: Gemma 3, a SentencePiece tokenizer, stand-ins trained on the probes |
 | `ko_suda/stage0.py` | the shape of `chat_vpa/e2_qat_stage0.py` (models, cells skipped once done, read, show) | rewritten for this audit |
-| `scripts/ncp/env.sh` | `scripts/ncp/env.sh` | the tmux check for the shared L4, `ensure_deps`, `online`; the model checks dropped |
-| `scripts/ncp/stage0.sh` | the shape of `scripts/ncp/e2_qat_stage0.sh` | rewritten; it builds nothing and reuses chat-VPA's llama.cpp read-only |
+| `scripts/ncp/env.sh` | `scripts/ncp/env.sh` | the GPU and tmux checks (only another ko-suda session blocks), `online`, `start_tmux`; the model checks dropped; the interpreter and llama.cpp are ko-suda's own, found and completed by `setup` with the new `ko_suda/env.py` |
+| `scripts/ncp/stage0.sh` | the shape of `scripts/ncp/e2_qat_stage0.sh` | rewritten; it compiles nothing: `setup` uses ko-suda's own llama.cpp and fetches the release's CPU build (hash pinned) if it is missing; nothing of chat-VPA's is used |
 | `tests/test_engine.py` | `tests/test_e2_qat_engine.py` (command lines, requests) | adapted; the pool and memory tests are new |
 
 Not ported yet (Stage 1 and Stage 2 will need them): the low-memory LoRA trainer, the tensor-by-tensor merge and

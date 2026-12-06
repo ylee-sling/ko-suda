@@ -9,7 +9,7 @@ Korean text in the tests is test data and is written as it is.
 
 from __future__ import annotations
 
-import os
+import json
 from pathlib import Path
 
 import pytest
@@ -17,17 +17,18 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def llama_dir() -> Path | None:
-    """llama.cpp b13002 as chat-VPA's setup lays it out (src/, cpu/, backend.json), where this machine has it."""
-    for candidate in (os.environ.get("KO_SUDA_LLAMA"), Path.home() / "chat-VPA" / "runs" / "assets" / "llama.cpp"):
-        if candidate and (Path(candidate) / "backend.json").exists():
-            return Path(candidate)
-    return None
+@pytest.fixture(scope="session")
+def llama_backend(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """llama.cpp b13002 where ko_suda.env finds it on this machine (KO_SUDA_LLAMA_CPP, the repository's
+    runs/assets/llama.cpp, ...), described in a JSON file as setup writes it. Skips unless it is ready for the dry
+    run (a source with its converter and a build that runs on the CPU)."""
+    from ko_suda.env import llama_dir, ready, resolve
 
-
-@pytest.fixture
-def llama() -> Path:
-    found = llama_dir()
-    if found is None:
-        pytest.skip("llama.cpp b13002 is not on this machine (KO_SUDA_LLAMA)")
-    return found
+    directory, _ = llama_dir()
+    resolved = resolve(directory)
+    problems = ready(resolved, "dry")
+    if problems:
+        pytest.skip(f"llama.cpp b13002 is not ready on this machine (KO_SUDA_LLAMA_CPP): {'; '.join(problems)[:300]}")
+    path = tmp_path_factory.mktemp("llama") / "backend.json"
+    path.write_text(json.dumps(resolved))
+    return path

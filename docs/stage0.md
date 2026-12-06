@@ -1,9 +1,10 @@
 # Stage 0: baseline audit of Gemma 3 1B (pre-registration)
 
-Status: **registered on 6 December 2026, built and dry-run in the sandbox, not yet run on the server.** The author
+Status: **registered on 6 December 2026, built and dry-run in the sandbox, not yet run on `suda-l4`.** The author
 confirmed the scope and decisions S1 to S9 on 6 December 2026 (Section 2), S10 to S13, made while building it,
-later the same day, and S14 (how gate M is read) after a measurement in the sandbox (Section 5.2). After the run
-this document is frozen: a later change is a deviation recorded in Section 10.
+later the same day, and S14 (how gate M is read) after a measurement in the sandbox (Section 5.2). Amended before
+any run, the same day, when the author moved ko-suda to its own VM: S2, S9 and Section 4 (the machine; no rule of
+reading changed). After the run this document is frozen: a later change is a deviation recorded in Section 10.
 
 Every number in this document says what it is: *measured* (by which run), *reported* (by which source) or
 *predicted* (by which reasoning). Nothing about Gemma 3 1B is measured yet.
@@ -33,14 +34,14 @@ Confirmed by the author on 6 December 2026:
 | | Decision |
 |---|---|
 | S1 | The student is `google/gemma-3-1b-it`. No other base model, no tournament, no tie-break run. Gemma 4 is the Stage 1 teacher and judge only, never a student (its E2B Q4_0 file is 3.35 GB, *reported* by the Hub listing read on 6 December 2026). |
-| S2 | Runtime: llama.cpp `b13002` (`e339c7d`), chat-VPA's builds reused read-only (`KO_SUDA_LLAMA`). No speculative decoding. |
+| S2 | Runtime: llama.cpp `b13002` (`e339c7d`), ko-suda's own on its own VM, `ylee@suda-l4` (`KO_SUDA_LLAMA_CPP`): the CPU cells and the conversions on the release's CPU-only build of `b13002` (its archive's sha256 pinned in `env.sh`), the GPU cells on a CUDA build of the same commit. No speculative decoding. *Amended 6 December 2026, before any run: chat-VPA's builds on the NCP server were to be reused read-only; their CPU build was the same release build.* |
 | S3 | Hard limits: file at most 900 × 10^6 bytes; peak resident memory at most 1.5 × 10^9 bytes at `n_ctx` = 2,048. Reference devices: a budget Samsung Galaxy and an iPhone SE. |
 | S4 | Files compared: float, PTQ Q4_0, PTQ Q4_K_M, and Google's official QAT Q4_0 if the Hub has it. |
 | S5 | Licence: the Gemma Terms of Use are archived with the model cards at the pinned commits (gate L). |
 | S6 | Readings: file bytes and peak RSS; Korean tokenizer fertility and bits per syllable on held-out casual Korean; decode speed on the L4 and on 4 CPU threads in tok/s and syllables/s; a 60-script × 12-turn banter baseline with 1 to 2 seeds under the deploy sampler, and the raw sampler on a 20-script subset: loop rate, collapse turn, language drift, boilerplate rate. |
 | S7 | Persona: banmal, a same-age buddy. Jondaemal is an optional style for later stages; Stage 0 measures banmal only. No romantic mode. |
 | S8 | A 200-script sealed suite is reserved for Stage 2's blind evaluation. It is not written, read or run in Stage 0 (Section 7). |
-| S9 | Repository: Apache-2.0; ported chat-VPA modules relicensed by their copyright holder (`docs/provenance.md`). Everything runs under `~/ko-suda/runs/`; chat-VPA is never written. `nvidia-smi` and `tmux ls` are checked before any GPU run. |
+| S9 | Repository: Apache-2.0; ported chat-VPA modules relicensed by their copyright holder (`docs/provenance.md`). Everything runs on `suda-l4` under `~/ko-suda/runs/`; no file, build or cache of chat-VPA's is read or written. `nvidia-smi` and `tmux ls` are checked before any GPU run. The run records its builds and the machine (`RUN/backend.json`). *Amended 6 December 2026, before any run: the NCP server shared with chat-VPA was the machine.* |
 
 Made while building, and confirmed by the author on 6 December 2026 as written:
 
@@ -100,14 +101,16 @@ One server per cell; `-fa off`, no prompt cache, as chat-VPA's cells.
 | gpu | `speed-gpu/V` for `float` and the 4, plus a repeat; `banter/V/deploy` and `banter/V/raw` for `float` and the 4 | CUDA | 30 min |
 | read | gates and tables | -- | 3 to 5 min |
 
-About **1 hour 15 minutes** in all (*predicted*: from chat-VPA's measured 127.5 tok/s of a larger model on this
-L4 and the cells' token counts; the CPU's share is the least certain; `read` from 25 s for one deploy cell's
-summary, *measured* in the sandbox at the full size). Disk: about 12 GB kept under `runs/assets/`, about 2 GB more
+About **1 hour 15 minutes** in all (*predicted*: from chat-VPA's measured 127.5 tok/s of a larger model on the NCP
+server's L4, the same GPU as `suda-l4`'s, and the cells' token counts; the CPU's share is the least certain, the
+more so as `suda-l4`'s CPU is not the NCP server's; `read` from 25 s for one deploy cell's summary, *measured* in the
+sandbox at the full size). Disk: about 12 GB kept under `runs/assets/`, about 2 GB more
 while the perplexity cells run. `check` asks for 20 GB free.
 
 Before the GPU part and before each GPU cell, the L4 must be free by `env.sh`'s rule: less than 1,024 MiB of its
-memory in use (`nvidia-smi`, asked again for up to 30 s), and no tmux session that is not ko-suda's before the
-part. `ALLOW_BUSY_GPU=1` and `ALLOW_OTHER_TMUX=1` override; both readings of speed assume they are not needed.
+memory in use (`nvidia-smi`, asked again for up to 30 s), and no other ko-suda tmux session before the part (the L4
+is ko-suda's alone; other sessions are listed and do not block). `ALLOW_BUSY_GPU=1` and `ALLOW_OTHER_TMUX=1`
+override; both readings of speed assume they are not needed.
 
 The plan's sizes (`ko_suda.stage0.Plan`): context 2,048 per slot; 8 slots for banter; 60 scripts × 12 turns × 2
 seeds under `deploy` (1,440 replies per file) and the first 20 scripts × 1 seed under `raw` (240); reply budget
@@ -251,7 +254,7 @@ generator. The cell records the sampler the server says it used and whether it i
 - No judge model, no human rating, no jondaemal cells, no safety or red-team prompts, no phone.
 - No public dataset is downloaded.
 
-## 8. Dry run and checks off the server
+## 8. Dry run and checks before the run
 
 `bash scripts/ncp/stage0.sh dry` runs the whole pipeline on stand-ins built on the spot (`ko_suda.tiny`: a
 4-block Gemma 3 with a SentencePiece tokenizer trained on the probes, and a second checkpoint in the QAT
@@ -265,15 +268,23 @@ llama.cpp `b13002` release CPU build): the dry run finished 44 of 44 cells in 95
 mode's flags reached the server. The stand-ins are too small (about 0.2 MB) to show the duplicate of Section 5.2:
 their peak memory is the server's own, about 32 MB in every mode.
 
-The `models` part as the server runs it (not the dry branch) is exercised in the tests against a local stand-in
+The `models` part as the run executes it (not the dry branch) is exercised in the tests against a local stand-in
 for the Hub and the terms pages (`tests/test_stage0_models.py`): the lookups, the pinned downloads, the licence
 archive, and the whole audit when Google's two QAT repositories are listed but refused (25 of 25 cells, the two
 PTQ files read, the report naming what was left out). The rule of gate M and the GPU check before each GPU cell
-are tested on their own. The suite is 59 tests on Python 3.12 (*measured*, same sandbox); the 41 that need neither
-torch nor llama.cpp also pass on Python 3.13.
+are tested on their own.
 
-Not testable off the server: the Hub's real answers and the gated downloads, the conversion of the real
-checkpoints, the CUDA build, and every number.
+The VM's layout, rebuilt in the sandbox on 6 December 2026 (a copy of the repository with its own `.venv` and a plain
+`b13002` checkout without any build as `runs/assets/llama.cpp`, no variable set): `setup` found the source, fetched
+the release's CPU build beside it (sha256 as pinned), and reported it ready for the dry run and the CPU cells but
+not the GPU cells; the dry run then finished 44 of 44 cells in 91 s (*measured*); `check` and `run` stopped at the
+missing GPU build, as they must. How builds are told apart (the devices `llama-server --list-devices` prints, the
+commit `--version` prints), which tmux sessions block and what may be installed where are tested on fake
+executables and copies of `env.sh` (`tests/test_env.py`). The suite is 79 tests on Python 3.12 (*measured*, same
+sandbox); the 61 that need neither torch nor llama.cpp also pass on Python 3.13.
+
+Not testable in the sandbox: the Hub's real answers and the gated downloads, the conversion of the real
+checkpoints, the CUDA build on the L4, and every number.
 
 ## 9. Results
 

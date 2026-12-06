@@ -8,9 +8,12 @@
 stage0.py -- ko-suda's Stage 0 (``docs/stage0.md``): the baseline audit of ``google/gemma-3-1b-it`` in llama.cpp
 at ``b13002``, before anything is trained. Every rule is the registration's; nothing here trains.
 
-    python -m ko_suda.stage0 preflight --llama LLAMA --assets ASSETS
-    python -m ko_suda.stage0 models    --run RUN --assets ASSETS --llama LLAMA [--dry]
+    python -m ko_suda.stage0 preflight --backend BACKEND.json --assets ASSETS
+    python -m ko_suda.stage0 models    --run RUN --assets ASSETS --backend BACKEND.json [--dry]
     python -m ko_suda.stage0 cells     --run RUN --backend BACKEND.json --device cpu|gpu [--dry]
+
+``BACKEND.json`` describes llama.cpp's source and builds as ``ko_suda.env`` found them on this machine (``src``,
+``cpu``, ``gpu``); ``scripts/ncp/stage0.sh`` writes it, and a run keeps its own copy as ``RUN/backend.json``.
     python -m ko_suda.stage0 read      --run RUN            # RUN/stage0.json, RUN/stage0.md
     python -m ko_suda.stage0 show      --run RUN
 
@@ -53,13 +56,12 @@ from typing import Any
 
 from ko_suda import korean
 from ko_suda.common import DATA, file_sha256, read_jsonl, run_logged, utc_now, write_json, write_jsonl
+from ko_suda.env import LLAMA_COMMIT, LLAMA_TAG
 from ko_suda.stats import bootstrap, ratio_of_sums
 
 __all__ = ["BUSY_MIB", "LLAMA_COMMIT", "LLAMA_TAG", "LOAD_MODES", "REPOS", "RSS_CAP", "SIZE_CAP", "VARIANTS", "Plan",
            "gate_m", "gpu_guard", "parse_kld", "parse_ppl", "read_stage0", "render", "scored_text"]
 
-LLAMA_TAG = "b13002"
-LLAMA_COMMIT = "e339c7d31d5c8eeba9d874277289071a4600c6f3"
 REPOS = {
     "float": "google/gemma-3-1b-it",
     "qat_unquantized": "google/gemma-3-1b-it-qat-q4_0-unquantized",
@@ -134,11 +136,17 @@ def _say(text: str) -> None:
 # models: the files
 # ---------------------------------------------------------------------------------------------
 
-def _backend(llama: Path) -> dict[str, Any]:
-    path = llama / "backend.json"
-    if not path.exists():
-        raise SystemExit(f"{path} is missing: chat-VPA's e2_qat_stage0.sh setup writes it (or set KO_SUDA_LLAMA)")
-    return json.loads(path.read_text())
+def _load_backend(path: Path) -> dict[str, Any]:
+    """llama.cpp's source and builds as ``ko_suda.env`` described them (module docstring)."""
+    if not Path(path).exists():
+        raise SystemExit(f"{path} is missing: bash scripts/ncp/stage0.sh setup writes it")
+    return json.loads(Path(path).read_text())
+
+
+def _tool_env(side: Mapping[str, Any]) -> dict[str, str]:
+    """The environment of a build's tools: its own (``CUDA_VISIBLE_DEVICES=""`` for a GPU build standing in for
+    the CPU build) and its libraries first on the search path."""
+    return {**(side.get("env") or {}), "LD_LIBRARY_PATH": str(side["dir"])}
 
 
 def _convert(converter: Path, hf_dir: Path, outtype: str, dest: Path, log: Path) -> None:
@@ -149,13 +157,12 @@ def _convert(converter: Path, hf_dir: Path, outtype: str, dest: Path, log: Path)
     os.replace(tmp, dest)
 
 
-def _quantize(binary_dir: Path, src: Path, dest: Path, kind: str, log: Path, extra: Sequence[str] = (),
+def _quantize(side: Mapping[str, Any], src: Path, dest: Path, kind: str, log: Path, extra: Sequence[str] = (),
               threads: int = 4) -> None:
     if dest.exists():
         return
     tmp = dest.with_name(dest.name + ".tmp")
-    run_logged([binary_dir / "llama-quantize", *extra, src, tmp, kind, str(threads)], log,
-               {"LD_LIBRARY_PATH": str(binary_dir)})
+    run_logged([Path(side["dir"]) / "llama-quantize", *extra, src, tmp, kind, str(threads)], log, _tool_env(side))
     os.replace(tmp, dest)
 
 
@@ -199,16 +206,21 @@ def models(args: argparse.Namespace) -> dict[str, Any]:
     from ko_suda.gguf_io import compare_checkpoint, inventory
     from ko_suda.hub import download, hub_info, verify
 
-    run, assets, llama = Path(args.run), Path(args.assets), Path(args.llama)
+    run, assets = Path(args.run), Path(args.assets)
     plan = _plan(args)
-    converter = llama / "src" / "convert_hf_to_gguf.py"
-    if not converter.exists():
-        raise SystemExit(f"{converter} is missing (llama.cpp's source at {LLAMA_TAG})")
-    cpu_dir = Path(_backend(llama)["cpu"]["dir"])
+    backend = _load_backend(args.backend)
+    if not backend.get("src") or not Path(backend["src"]["converter"]).exists():
+        raise SystemExit(f"{args.backend} names no llama.cpp source with its converter (at {LLAMA_TAG})")
+    if not backend.get("cpu"):
+        raise SystemExit(f"{args.backend} names no CPU build")
+    converter = Path(backend["src"]["converter"])
+    cpu = backend["cpu"]
+    cpu_dir = Path(cpu["dir"])
     gguf_dir = assets / "gguf"
     gguf_dir.mkdir(parents=True, exist_ok=True)
     log = assets / "conversions.log"
-    out: dict[str, Any] = {"llama_cpp": {"tag": LLAMA_TAG, "commit": LLAMA_COMMIT, "cpu": server_version(cpu_dir)},
+    out: dict[str, Any] = {"llama_cpp": {"tag": LLAMA_TAG, "commit": LLAMA_COMMIT, "cpu": server_version(cpu_dir),
+                                         "source_commit": backend["src"].get("commit")},
                            "repos": {}, "downloads": {}, "verified": {}, "hf": {}, "variants": {}, "inventory": {},
                            "checks": {}, "notes": [], "dry_run": bool(args.dry), "written": utc_now()}
     dirs: dict[str, Path] = {}
@@ -268,17 +280,17 @@ def models(args: argparse.Namespace) -> dict[str, Any]:
     paths["float"] = gguf_dir / f"{prefix}-BF16.gguf"
     _convert(converter, dirs["float"], "bf16", paths["float"], log)
     paths["ptq-q4_0"] = gguf_dir / f"{prefix}-Q4_0.gguf"
-    _quantize(cpu_dir, paths["float"], paths["ptq-q4_0"], "Q4_0", log, threads=plan.threads)
+    _quantize(cpu, paths["float"], paths["ptq-q4_0"], "Q4_0", log, threads=plan.threads)
     paths["ptq-q4_k_m"] = gguf_dir / f"{prefix}-Q4_K_M.gguf"
-    _quantize(cpu_dir, paths["float"], paths["ptq-q4_k_m"], "Q4_K_M", log, threads=plan.threads)
+    _quantize(cpu, paths["float"], paths["ptq-q4_k_m"], "Q4_K_M", log, threads=plan.threads)
     if "qat_unquantized" in dirs:
         paths["qat-float"] = gguf_dir / f"{prefix}-qat-BF16.gguf"
         _convert(converter, dirs["qat_unquantized"], "bf16", paths["qat-float"], log)
         paths["qat-q4_0"] = gguf_dir / f"{prefix}-qat-Q4_0.gguf"
-        _quantize(cpu_dir, paths["qat-float"], paths["qat-q4_0"], "Q4_0", log, threads=plan.threads)
+        _quantize(cpu, paths["qat-float"], paths["qat-q4_0"], "Q4_0", log, threads=plan.threads)
         if args.dry:                          # the stand-in of Google's file: Q4_0 with a float16 token table
             official = gguf_dir / f"{prefix}-qat-official.gguf"
-            _quantize(cpu_dir, paths["qat-float"], official, "Q4_0", log, extra=["--token-embedding-type", "f16"],
+            _quantize(cpu, paths["qat-float"], official, "Q4_0", log, extra=["--token-embedding-type", "f16"],
                       threads=plan.threads)
     if official is not None:
         paths["qat-official"] = official
@@ -511,7 +523,7 @@ def ppl_cell(out: Path, side: Mapping[str, Any], model: str, base_logits: Path |
     whose output lacks a line that is read is run again, up to PPL_ATTEMPTS times, and the attempts are recorded."""
     binary = Path(side["dir"]) / "llama-perplexity"
     common = ["-c", str(plan.ppl_context), "-b", str(plan.ppl_context), "-t", str(plan.threads)]
-    env = {"LD_LIBRARY_PATH": str(side["dir"])}
+    env = _tool_env(side)
     if base_logits is None:
         cmd = [binary, "-m", model, "-f", corpus, *common, "--kl-divergence-base", out / "base.logits"]
         parse: Callable[[str], dict[str, Any]] = parse_ppl
@@ -808,9 +820,13 @@ def read_stage0(run: Path) -> dict[str, Any]:
     info = json.loads((run / "models.json").read_text())
     plan = Plan(**json.loads((run / "plan.json").read_text())) if (run / "plan.json").exists() else Plan()
     variants = info["variants"]
+    backend = json.loads((run / "backend.json").read_text()) if (run / "backend.json").exists() else {}
+    builds = {side: {key: backend[side].get(key) for key in ("dir", "version", "devices", "stands_in")}
+              for side in ("cpu", "gpu") if backend.get(side)}
     out: dict[str, Any] = {"dry_run": info.get("dry_run", False), "plan": asdict(plan), "read": utc_now(),
                            "llama_cpp": info["llama_cpp"], "notes": info.get("notes", []), "variants": {},
-                           "cells": {}, "ppl": {}, "speed": {}, "banter": {}, "checks": info.get("checks", {})}
+                           "cells": {}, "ppl": {}, "speed": {}, "banter": {}, "checks": info.get("checks", {}),
+                           "machine": backend.get("machine"), "builds": builds}
     licence = info.get("license", {})
     terms = licence.get("terms", {})
     out["license"] = {"cards": licence.get("cards", {}), "terms": terms,
@@ -985,8 +1001,17 @@ def render(result: Mapping[str, Any]) -> str:
         lines += ["**DRY RUN on tiny stand-ins: no number below is about Gemma 3 1B.**", ""]
     gates = result["gates"]
     lines += [f"llama.cpp {result['llama_cpp']['tag']} ({result['llama_cpp']['commit'][:9]}); read {result['read']}; "
-              f"context {plan['context']}, {plan['threads']} CPU threads.", "",
-              f"**Verdict: {gates['verdict']}.** Passing S and M: "
+              f"context {plan['context']}, {plan['threads']} CPU threads.", ""]
+    machine = result.get("machine")
+    if machine:
+        gpus = ", ".join(f"{g['name']} ({g['memory']}, driver {g['driver']})" for g in machine.get("gpus", []))
+        memory = f"{machine['memory_bytes'] / 2**30:.1f} GiB" if machine.get("memory_bytes") else "memory unknown"
+        lines += [f"Machine: {machine.get('hostname')}; {machine.get('cpu')} ({machine.get('logical_cpus')} logical "
+                  f"CPUs, {memory}); {gpus or 'no GPU'}.", ""]
+    for side, build in result.get("builds", {}).items():
+        stand_in = f"; stand-in: {build['stands_in']}" if build.get("stands_in") else ""
+        lines += [f"{side.upper()} build: {build.get('dir')}; {build.get('version')}{stand_in}.", ""]
+    lines += [f"**Verdict: {gates['verdict']}.** Passing S and M: "
               + (", ".join(gates["passing"]) if gates["passing"] else "none") + ". Gate L (licence archive): "
               + _gate(gates["L"]) + ".", ""]
     for note in result["notes"]:
@@ -1160,28 +1185,20 @@ def preflight(args: argparse.Namespace) -> int:
     """What ``check`` asks of this module: llama.cpp's layout and versions, the Hub's answer for the three
     repositories with this machine's credentials, the terms pages, and the free space."""
     from ko_suda.engine import server_version
+    from ko_suda.env import commit_matches, parse_version, ready, summary
     from ko_suda.hub import hub_info
 
-    llama, assets = Path(args.llama), Path(args.assets)
-    problems: list[str] = []
-    backend = _backend(llama)
-    cpu = Path(backend["cpu"]["dir"])
-    for binary in ("llama-server", "llama-quantize", "llama-perplexity"):
-        if not (cpu / binary).exists():
-            problems.append(f"{cpu / binary} is missing")
-    version = server_version(cpu)
-    print(f"llama.cpp CPU build: {version} ({cpu})")
-    if not version or LLAMA_COMMIT[:7] not in version:
-        problems.append(f"the CPU build is not {LLAMA_TAG} ({LLAMA_COMMIT[:9]})")
-    if "gpu" in backend:
-        gpu_version = server_version(backend["gpu"]["dir"])
-        print(f"llama.cpp GPU build: {gpu_version} ({backend['gpu'].get('backend')}, {backend['gpu']['dir']})")
-        if not gpu_version or LLAMA_COMMIT[:7] not in gpu_version:
-            problems.append(f"the GPU build is not {LLAMA_TAG} ({LLAMA_COMMIT[:9]})")
-    else:
-        problems.append(f"{llama / 'backend.json'} names no GPU build: the L4's cells cannot run")
-    if not (llama / "src" / "convert_hf_to_gguf.py").exists():
-        problems.append(f"{llama / 'src' / 'convert_hf_to_gguf.py'} is missing")
+    assets = Path(args.assets)
+    backend = _load_backend(args.backend)
+    print(summary(backend))
+    problems: list[str] = ready(backend, "gpu")
+    for side in ("cpu", "gpu"):                       # setup wrote the description: the builds are asked again
+        entry = backend.get(side)
+        if entry:
+            version = parse_version("version: " + (server_version(entry["dir"]) or ""))
+            if commit_matches(version["commit"] if version else None) is False:
+                problems.append(f"the {side} build at {entry['dir']} now reports {version['line']}, not "
+                                f"{LLAMA_TAG} ({LLAMA_COMMIT[:9]})")
     for key, repo in REPOS.items():
         hub = hub_info(repo)
         if not hub["found"]:
@@ -1233,12 +1250,12 @@ def main(argv: list[str] | None = None) -> int:
             s.add_argument("--run", type=Path, required=True)
         if name in ("preflight", "models"):
             s.add_argument("--assets", type=Path, required=True)
-            s.add_argument("--llama", type=Path, required=True)
+        if name in ("preflight", "models", "cells"):
+            s.add_argument("--backend", type=Path, required=True)
         if name in ("models", "cells"):
             s.add_argument("--dry", action="store_true")
             s.add_argument("--threads", type=int, default=None)
         if name == "cells":
-            s.add_argument("--backend", type=Path, required=True)
             s.add_argument("--device", choices=("cpu", "gpu"), required=True)
     args = parser.parse_args(argv)
     if args.cmd == "models":

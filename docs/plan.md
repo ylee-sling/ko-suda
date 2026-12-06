@@ -25,12 +25,13 @@ Hard limits:
 |---|---|
 | P1 | **Base model: `google/gemma-3-1b-it`**, and its official QAT checkpoint where it helps. No other candidate, no tournament. Gemma 4 E2B is not a student (3.35 GB at Q4_0). |
 | P2 | **Teacher and judge: Gemma 4** (Apache-2.0), run locally on the L4 with the stock `b13002` build. No output of a commercial API is used anywhere. Public datasets are denied by default. |
-| P3 | **Runtime: llama.cpp `b13002`**, chat-VPA's builds reused read-only. A newer tag is built under `~/ko-suda/runs/assets/` only if something strictly needs it. |
+| P3 | **Runtime: llama.cpp `b13002`**, ko-suda's own source and builds on its own VM (P9). A newer tag is built under `~/ko-suda/runs/assets/` only if something strictly needs it. *Until 6 December 2026: chat-VPA's builds, reused read-only.* |
 | P4 | **Persona**: banmal, a same-age buddy, by default; jondaemal as a selectable style. No romantic mode in the app, and no romance-specific training in Stage 1: Stage 1 is natural, witty banter only. |
 | P5 | **Safety is the app's layer**: an offline, deterministic guardrail built from our own lexicons, normalisers and rules. No CC BY-SA dataset (K-MHaS, BEEP!) is used for it. |
 | P6 | **Google Play's reporting rule**: an in-app report button on every reply, feeding a local queue that the user can export or send by email or the share sheet. Nothing is sent by itself. |
-| P7 | **Repository**: `ylee-sling/ko-suda`, public, Apache-2.0. Modules ported from chat-VPA are relicensed by their copyright holder (`docs/provenance.md`). chat-VPA is read only; everything ko-suda writes on the server is under `~/ko-suda/runs/`. |
+| P7 | **Repository**: `ylee-sling/ko-suda`, public, Apache-2.0. Modules ported from chat-VPA are relicensed by their copyright holder (`docs/provenance.md`). chat-VPA's code may be read and ported; its machine, files, builds and caches are not used. Everything ko-suda writes is under `~/ko-suda/runs/`. |
 | P8 | **Licence of the weights**: Gemma 3 is under the Gemma Terms of Use, not Apache-2.0. What that asks of the app is in `docs/licenses/gemma.md`. |
+| P9 | **Machine** (the author, 6 December 2026): ko-suda runs on its own GCP VM, `ylee@suda-l4` (g2-standard-8, one NVIDIA L4 with 24 GB, 200 GB disk), with its own Python (`~/ko-suda/.venv`, uv) and llama.cpp (`~/ko-suda/runs/assets/llama.cpp`, `KO_SUDA_LLAMA_CPP`). It shares nothing with chat-VPA, which stays on the NCP server. Every stage assumes this machine. |
 
 ## Stages
 

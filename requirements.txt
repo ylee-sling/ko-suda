@@ -1,0 +1,16 @@
+# ko-suda's Python requirements (Python 3.12). The same list as ko_suda/env.py's REQUIREMENTS and TEST_REQUIREMENTS:
+# `bash scripts/ncp/stage0.sh setup` installs what ~/ko-suda/.venv lacks, and never upgrades what it has.
+# gguf-py is not here: setup installs it from the pinned llama.cpp source (b13002), with --no-deps.
+torch>=2.15
+transformers>=5.26
+tokenizers
+safetensors
+huggingface_hub
+numpy
+sentencepiece
+jinja2
+pyyaml
+tqdm
+requests
+# tests
+pytest>=9

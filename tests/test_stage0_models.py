@@ -33,10 +33,12 @@ def stand_ins(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
     return build_tiny(tmp_path_factory.mktemp("tiny"))
 
 
-def fake_hub(monkeypatch: pytest.MonkeyPatch, stand_ins: dict[str, str], llama: Path, refuse: tuple[str, ...] = ()
-             ) -> list[str]:
+def fake_hub(monkeypatch: pytest.MonkeyPatch, stand_ins: dict[str, str], llama_backend: Path,
+             refuse: tuple[str, ...] = ()) -> list[str]:
     """Replace the Hub and the web: every repository is listed, the ones in ``refuse`` cannot be downloaded."""
-    cpu = Path(json.loads((llama / "backend.json").read_text())["cpu"]["dir"])
+    backend = json.loads(llama_backend.read_text())
+    cpu = Path(backend["cpu"]["dir"])
+    tool_env = {**(backend["cpu"].get("env") or {}), "LD_LIBRARY_PATH": str(cpu)}
     sources = {stage0.REPOS["float"]: stand_ins["float"], stage0.REPOS["qat_unquantized"]: stand_ins["qat"]}
     calls: list[str] = []
 
@@ -60,11 +62,11 @@ def fake_hub(monkeypatch: pytest.MonkeyPatch, stand_ins: dict[str, str], llama: 
         if key == "qat_gguf":                  # Google's file: Q4_0 with a float16 token table
             assert filenames == [OFFICIAL, "README.md"]
             bf16 = target / "bf16.gguf"
-            subprocess.run([sys.executable, str(llama / "src" / "convert_hf_to_gguf.py"), stand_ins["qat"],
+            subprocess.run([sys.executable, backend["src"]["converter"], stand_ins["qat"],
                             "--outtype", "bf16", "--outfile", str(bf16)], check=True, capture_output=True)
             subprocess.run([str(cpu / "llama-quantize"), "--token-embedding-type", "f16", str(bf16),
                             str(target / OFFICIAL), "Q4_0", "2"], check=True, capture_output=True,
-                           env={"LD_LIBRARY_PATH": str(cpu)})
+                           env=tool_env)
             bf16.unlink()
         else:
             shutil.copytree(sources[info["repo"]], target, dirs_exist_ok=True)
@@ -83,16 +85,17 @@ def fake_hub(monkeypatch: pytest.MonkeyPatch, stand_ins: dict[str, str], llama: 
     return calls
 
 
-def run_models(tmp_path: Path, llama: Path) -> dict[str, Any]:
-    args = argparse.Namespace(run=tmp_path / "run", assets=tmp_path / "assets", llama=llama, dry=False, threads=2)
+def run_models(tmp_path: Path, llama_backend: Path) -> dict[str, Any]:
+    args = argparse.Namespace(run=tmp_path / "run", assets=tmp_path / "assets", backend=llama_backend, dry=False,
+                              threads=2)
     (tmp_path / "run").mkdir()
     return stage0.models(args)
 
 
-def test_models_with_all_three_repositories(tmp_path: Path, llama: Path, stand_ins: dict[str, str],
+def test_models_with_all_three_repositories(tmp_path: Path, llama_backend: Path, stand_ins: dict[str, str],
                                             monkeypatch: pytest.MonkeyPatch) -> None:
-    calls = fake_hub(monkeypatch, stand_ins, llama)
-    out = run_models(tmp_path, llama)
+    calls = fake_hub(monkeypatch, stand_ins, llama_backend)
+    out = run_models(tmp_path, llama_backend)
     assert calls == list(stage0.REPOS.values()) and out["dry_run"] is False and out["notes"] == []
     assert list(out["variants"]) == list(stage0.VARIANTS)
     assert out["variants"]["qat-official"]["gguf"].endswith(OFFICIAL)
@@ -112,18 +115,18 @@ def test_models_with_all_three_repositories(tmp_path: Path, llama: Path, stand_i
     assert json.loads((tmp_path / "run" / "models.json").read_text())["variants"].keys() == out["variants"].keys()
 
 
-def test_the_audit_runs_without_the_qat_repositories(tmp_path: Path, llama: Path, stand_ins: dict[str, str],
+def test_the_audit_runs_without_the_qat_repositories(tmp_path: Path, llama_backend: Path, stand_ins: dict[str, str],
                                                      monkeypatch: pytest.MonkeyPatch) -> None:
     """Google's two QAT repositories listed but refused (their gates are their own): the float checkpoint and its
     two PTQ files are audited, every cell runs, and the reading says what was left out."""
-    fake_hub(monkeypatch, stand_ins, llama, refuse=("qat_unquantized", "qat_gguf"))
-    out = run_models(tmp_path, llama)
+    fake_hub(monkeypatch, stand_ins, llama_backend, refuse=("qat_unquantized", "qat_gguf"))
+    out = run_models(tmp_path, llama_backend)
     assert list(out["variants"]) == ["float", "ptq-q4_0", "ptq-q4_k_m"]
     assert len(out["notes"]) == 2 and all("did not download" in note for note in out["notes"])
     run = tmp_path / "run"
-    cpu = json.loads((llama / "backend.json").read_text())["cpu"]
+    resolved = json.loads(llama_backend.read_text())
     backend = run / "backend.json"
-    backend.write_text(json.dumps({"cpu": cpu, "gpu": {**cpu, "stands_in": "the CPU build (test)"}}))
+    backend.write_text(json.dumps({**resolved, "gpu": {**resolved["cpu"], "stands_in": "the CPU build (test)"}}))
     for device in ("cpu", "gpu"):
         args = argparse.Namespace(run=run, backend=backend, device=device, dry=True, threads=None)
         assert stage0.cells(args) == 0
@@ -142,8 +145,8 @@ def test_the_audit_runs_without_the_qat_repositories(tmp_path: Path, llama: Path
     assert not list((run / "cells" / "ppl").glob("*/base.logits"))          # the saved logits are cleaned up
 
 
-def test_a_refused_float_repository_stops_with_instructions(tmp_path: Path, llama: Path, stand_ins: dict[str, str],
+def test_a_refused_float_repository_stops_with_instructions(tmp_path: Path, llama_backend: Path, stand_ins: dict[str, str],
                                                             monkeypatch: pytest.MonkeyPatch) -> None:
-    fake_hub(monkeypatch, stand_ins, llama, refuse=("float",))
+    fake_hub(monkeypatch, stand_ins, llama_backend, refuse=("float",))
     with pytest.raises(SystemExit, match="accept Gemma's terms"):
-        run_models(tmp_path, llama)
+        run_models(tmp_path, llama_backend)

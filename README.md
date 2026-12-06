@@ -22,7 +22,7 @@ Nothing in this repository is a measurement of Gemma 3 1B yet.
 | `ko_suda/stage0.py`, `tiny.py` | Stage 0's runner; the dry run's stand-ins |
 | `ko_suda/hub.py`, `stats.py`, `common.py` | pinned downloads with hashes; bootstrap intervals; helpers |
 | `data/probes/`, `data/lexicons/` | the Korean probes and phrase lists, written for this repository |
-| `scripts/ncp/` | the server's scripts (`env.sh` holds its rules) |
+| `scripts/ncp/` | the machine's scripts (`env.sh` holds its rules; the name is historical) |
 | `docs/` | the plan, the pre-registrations, the licence audit, provenance |
 
 ## Commands
@@ -32,14 +32,18 @@ python -m pytest            # unit tests; the end-to-end dry run too where llama
 ruff check .
 ```
 
-On the server (NCP `vpa-gpu-l4-01`, shared with chat-VPA):
+On ko-suda's own VM (`ylee@suda-l4`: one L4, `~/ko-suda/.venv`, llama.cpp b13002 in
+`~/ko-suda/runs/assets/llama.cpp`):
 
 ```bash
+bash scripts/ncp/stage0.sh setup    # the .venv and llama.cpp found or completed (every action does it first)
 bash scripts/ncp/stage0.sh dry      # the whole pipeline on tiny stand-ins, CPU only, a few minutes
 bash scripts/ncp/stage0.sh check    # Python, llama.cpp, Hub access, free space, tmux ls, nvidia-smi
-bash scripts/ncp/stage0.sh run      # Stage 0 in tmux (session ko-suda-s0), about 1 hour
+bash scripts/ncp/stage0.sh run      # Stage 0 in tmux (session ko-suda-s0), about 1 hour 15 minutes
 bash scripts/ncp/stage0.sh show     # the reading
 ```
+
+`python -m ko_suda.env llama` says what it finds of llama.cpp and what it is ready for.
 
 ## Licence
 
