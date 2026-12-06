@@ -227,8 +227,14 @@ llama.cpp `b13002` release CPU build): the dry run finished 32 of 32 cells in 77
 1.0000 (4,352 of 4,352 blocks each); the engine's rendering of the stand-in template equalled the reference 3 of
 3 times and its ids SentencePiece's on 565 of 565 lines; the server reported the samplers asked for.
 
-Not testable off the server: the gated downloads, the conversion of the real checkpoints, the CUDA build, and
-every number.
+The `models` part as the server runs it (not the dry branch) is exercised in the tests against a local stand-in
+for the Hub and the terms pages (`tests/test_stage0_models.py`): the lookups, the pinned downloads, the licence
+archive, and the whole audit when Google's two QAT repositories are listed but refused (19 of 19 cells, the two
+PTQ files read, the report naming what was left out). The suite is 56 tests on Python 3.12 (*measured*, same
+sandbox); the 38 that need neither torch nor llama.cpp also pass on Python 3.13.
+
+Not testable off the server: the Hub's real answers and the gated downloads, the conversion of the real
+checkpoints, the CUDA build, and every number.
 
 ## 9. Results
 
