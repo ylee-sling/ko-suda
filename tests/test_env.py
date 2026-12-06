@@ -10,9 +10,13 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import stat
 import subprocess
+import tempfile
+import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -290,11 +294,12 @@ def shell(tmp_path: Path, script: str, extra: dict[str, str] | None = None) -> s
     target = repo / "scripts" / "ncp" / "env.sh"
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(ENV_SH, target)
+    shutil.copy2(ENV_SH.parent / "detached.sh", target.parent / "detached.sh")
     home.mkdir(exist_ok=True)
     (tmp_path / "bin").mkdir(exist_ok=True)
     env = {"HOME": str(home), "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", **(extra or {})}
     return subprocess.run(["bash", "-c", f'source "$1"\n{script}', "_", str(target)], env=env, capture_output=True,
-                          text=True, timeout=60, check=False)
+                          text=True, timeout=120, check=False)
 
 
 def values(done: subprocess.CompletedProcess[str]) -> dict[str, str]:
@@ -414,3 +419,167 @@ def test_requirements_txt_says_what_env_py_installs() -> None:
     listed = [line.strip() for line in (ROOT / "requirements.txt").read_text().splitlines()
               if line.strip() and not line.startswith("#")]
     assert listed == [*REQUIREMENTS.values(), *TEST_REQUIREMENTS.values()]
+
+
+# --- detached jobs (a real tmux server of the test's own) -----------------------------------------------------------
+
+@pytest.fixture
+def tmux_dir() -> Iterator[str]:
+    """A private tmux server's directory (TMUX_TMPDIR), short enough for its socket's path; the server is killed
+    afterwards."""
+    if shutil.which("tmux") is None:
+        pytest.skip("tmux is not installed")
+    directory = tempfile.mkdtemp(prefix="kt", dir="/tmp")
+    yield directory
+    subprocess.run(["tmux", "kill-server"], env={**os.environ, "TMUX_TMPDIR": directory}, capture_output=True,
+                   check=False)
+    shutil.rmtree(directory, ignore_errors=True)
+
+
+def tmux(tmux_dir: str, *args: str, extra: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE", "KO_SUDA_SESSION")}
+    return subprocess.run(["tmux", *args], env={**env, "TMUX_TMPDIR": tmux_dir, **(extra or {})},
+                          capture_output=True, text=True, check=False)
+
+
+def wait_for(path: Path, seconds: float = 30.0) -> str:
+    deadline = time.monotonic() + seconds
+    while not path.exists():
+        assert time.monotonic() < deadline, f"{path} did not appear in {seconds} s"
+        time.sleep(0.2)
+    return path.read_text().strip()
+
+
+def start(tmp_path: Path, tmux_dir: str, session: str, command: str, wait: int, extra: dict[str, str] | None = None
+          ) -> subprocess.CompletedProcess[str]:
+    """env.sh's start_tmux in a copy of the repository, its job ``command`` (words, quoted here)."""
+    log = tmp_path / "repo" / "runs" / "job" / "job.log"
+    script = f'PASS_VARS="RUN"; RUN=/the/run; START_WAIT={wait} start_tmux {session} {shlex.quote(str(log))} {command}'
+    return shell(tmp_path, script, {"TMUX_TMPDIR": tmux_dir, **(extra or {})})
+
+
+def test_a_detached_job_runs_with_the_caller_s_environment_and_logs_everything(tmp_path: Path, tmux_dir: str
+                                                                              ) -> None:
+    """The session outlives start_tmux; the job sees the caller's environment, not the older one of a tmux server
+    that was already running; stdout and stderr both reach the log; the exit code is recorded; the environment file
+    is gone."""
+    tmp_path = tmp_path.resolve()
+    stale = {"STALE": "from the server", "KO_SUDA_LLAMA_CPP": "/stale"}
+    assert tmux(tmux_dir, "new-session", "-d", "-s", "older", "sleep", "60", extra=stale).returncode == 0
+    release = tmp_path / "release"
+    job = executable(tmp_path / "job.sh", f"""#!/usr/bin/env bash
+echo "llama=$KO_SUDA_LLAMA_CPP stale=${{STALE-unset}} odd=$ODD session=$KO_SUDA_SESSION run=$RUN"
+echo "to stderr" >&2
+for _ in $(seq 1 600); do [[ -f {shlex.quote(str(release))} ]] && break; sleep 0.1; done
+echo "last line"
+""")
+    odd = "a b 'c' \"d\" $HOME ; e"
+    done = start(tmp_path, tmux_dir, "ko-suda-t1", f"bash {shlex.quote(str(job))}", wait=1,
+                 extra={"KO_SUDA_LLAMA_CPP": "/fresh", "ODD": odd})
+    assert done.returncode == 0, done.stderr
+    assert "started in tmux session 'ko-suda-t1': running after 1 s" in done.stdout
+    assert tmux(tmux_dir, "has-session", "-t", "=ko-suda-t1").returncode == 0          # still running
+    release.touch()
+    log = tmp_path / "repo" / "runs" / "job" / "job.log"
+    assert wait_for(log.with_suffix(".exit")) == "0"
+    text = log.read_text()
+    assert f"llama=/fresh stale=unset odd={odd} session=ko-suda-t1 run=/the/run" in text
+    assert "to stderr" in text and "last line" in text
+    assert text.splitlines()[0].endswith(f"job started on {os.uname().nodename} in tmux session 'ko-suda-t1': "
+                                         f"bash {job}")
+    assert text.splitlines()[-1].endswith("job exited with 0")
+    time.sleep(0.5)
+    assert tmux(tmux_dir, "has-session", "-t", "=ko-suda-t1").returncode != 0         # ended with its job
+    assert list((tmp_path / "repo" / "runs" / "tmp").glob("job-*")) == []
+
+
+def test_a_detached_job_that_fails_early_is_reported(tmp_path: Path, tmux_dir: str) -> None:
+    """A job that fails within the watched seconds: start_tmux shows its output as it comes, then stops with its
+    exit code and the log's path; it never says the job started."""
+    tmp_path = tmp_path.resolve()
+    log = tmp_path / "repo" / "runs" / "job" / "job.log"
+    log.parent.mkdir(parents=True)
+    log.write_text("an earlier run's line\n")
+    job = executable(tmp_path / "job.sh", '#!/usr/bin/env bash\necho "setting up"\necho "boom: the real error" >&2\n'
+                                          'exit 3\n')
+    done = start(tmp_path, tmux_dir, "ko-suda-t2", f"bash {shlex.quote(str(job))}", wait=30)
+    assert done.returncode == 1
+    assert "setting up" in done.stdout and "boom: the real error" in done.stdout
+    assert "an earlier run's line" not in done.stdout                                  # only what this job wrote
+    assert "exited with 3 after about" in done.stderr and str(log) in done.stderr
+    assert "started in tmux session" not in done.stdout
+    assert log.with_suffix(".exit").read_text().strip() == "3"
+    text = log.read_text()
+    assert text.startswith("an earlier run's line\n") and "boom: the real error" in text
+    assert text.splitlines()[-1].endswith("job exited with 3")
+    status = shell(tmp_path, f"job_status ko-suda-t2 {shlex.quote(str(log))}", {"TMUX_TMPDIR": tmux_dir})
+    assert "the last detached run FAILED (exit 3)" in status.stdout and "boom: the real error" in status.stdout
+
+
+def test_one_job_per_session_and_its_own_session_does_not_block_it(tmp_path: Path, tmux_dir: str) -> None:
+    """A session that runs is not started twice. Inside a job, other_tmux names the other ko-suda sessions only (a
+    GPU part checks it), and job_status says the job is running."""
+    tmp_path = tmp_path.resolve()
+    assert tmux(tmux_dir, "new-session", "-d", "-s", "ko-suda-other", "sleep", "60").returncode == 0
+    assert tmux(tmux_dir, "new-session", "-d", "-s", "main", "sleep", "60").returncode == 0
+    envsh = tmp_path / "repo" / "scripts" / "ncp" / "env.sh"
+    job = executable(tmp_path / "job.sh", f'#!/usr/bin/env bash\nsource {shlex.quote(str(envsh))}\n'
+                                          'echo "others=$(other_tmux | tr \'\\n\' \' \')"\nsleep 20\n')
+    done = start(tmp_path, tmux_dir, "ko-suda-t3", f"bash {shlex.quote(str(job))}", wait=2)
+    assert done.returncode == 0, done.stderr
+    log = tmp_path / "repo" / "runs" / "job" / "job.log"
+    assert "others=ko-suda-other " in log.read_text()
+    again = start(tmp_path, tmux_dir, "ko-suda-t3", f"bash {shlex.quote(str(job))}", wait=2)
+    assert again.returncode == 1 and "tmux session 'ko-suda-t3' already exists" in again.stderr
+    status = shell(tmp_path, f"job_status ko-suda-t3 {shlex.quote(str(log))}", {"TMUX_TMPDIR": tmux_dir})
+    assert "running in tmux session 'ko-suda-t3'" in status.stdout
+    tmux(tmux_dir, "kill-session", "-t", "=ko-suda-t3")                               # stops the job with it
+    assert wait_for(log.with_suffix(".exit"), seconds=10) == "143"
+    assert log.read_text().splitlines()[-1].endswith("job exited with 143 (stopped: SIGHUP to this session)")
+    assert subprocess.run(["pgrep", "-f", str(job)], capture_output=True, check=False).returncode == 1
+
+
+def test_a_trailing_semicolon_is_refused(tmp_path: Path, tmux_dir: str) -> None:
+    done = start(tmp_path.resolve(), tmux_dir, "ko-suda-t4", "echo 'a;'", wait=1)
+    assert done.returncode == 1 and "ends with ';'" in done.stderr
+    assert tmux(tmux_dir, "has-session", "-t", "=ko-suda-t4").returncode != 0
+
+
+def test_ctrl_c_in_the_session_stops_the_job(tmp_path: Path, tmux_dir: str) -> None:
+    """An attached Ctrl-C stops the job (it reaches the job, and detached.sh relays a TERM) and is recorded."""
+    tmp_path = tmp_path.resolve()
+    job = executable(tmp_path / "job.sh", '#!/usr/bin/env bash\necho "waiting"\nsleep 30\necho "not reached"\n')
+    assert start(tmp_path, tmux_dir, "ko-suda-t5", f"bash {shlex.quote(str(job))}", wait=1).returncode == 0
+    assert tmux(tmux_dir, "send-keys", "-t", "=ko-suda-t5:", "C-c").returncode == 0
+    log = tmp_path / "repo" / "runs" / "job" / "job.log"
+    assert wait_for(log.with_suffix(".exit"), seconds=10) in ("130", "143")      # SIGINT, or the TERM relayed first
+    text = log.read_text()
+    assert "waiting" in text and "not reached" not in text and "(stopped: SIGINT to this session)" in text
+    assert subprocess.run(["pgrep", "-f", str(job)], capture_output=True, check=False).returncode == 1
+
+
+
+def test_a_job_that_prints_much_is_streamed_whole_under_pipefail(tmp_path: Path, tmux_dir: str) -> None:
+    """stage0.sh runs with set -euo pipefail: streaming a log that grows while it is read (here written without pause
+    for about 2 s of the 4 watched) must neither stop run nor lose or repeat a byte."""
+    tmp_path = tmp_path.resolve()
+    release = tmp_path / "release"
+    job = executable(tmp_path / "job.sh", f"""#!/usr/bin/env bash
+end=$((SECONDS + 2))
+i=0
+while (( SECONDS < end )); do printf 'line %d padded to be a little longer ..........................\\n' "$i"; i=$((i + 1)); done
+echo "written: $i"
+for _ in $(seq 1 600); do [[ -f {shlex.quote(str(release))} ]] && break; sleep 0.1; done
+""")
+    log = tmp_path / "repo" / "runs" / "job" / "job.log"
+    script = (f"set -euo pipefail; START_WAIT=4 start_tmux ko-suda-t6 {shlex.quote(str(log))} "
+              f"bash {shlex.quote(str(job))}; echo 'start_tmux returned'")
+    done = shell(tmp_path, script, {"TMUX_TMPDIR": tmux_dir})
+    assert done.returncode == 0, done.stderr[-2_000:]
+    streamed = log.read_text()
+    assert done.stdout.startswith(streamed) and "start_tmux returned" in done.stdout
+    lines = streamed.splitlines()
+    count = int(lines[-1].removeprefix("written: "))
+    assert count > 10_000 and lines[1:-1] == [f"line {n} padded to be a little longer {'.' * 26}" for n in range(count)]
+    release.touch()
+    assert wait_for(log.with_suffix(".exit")) == "0"

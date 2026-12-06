@@ -7,10 +7,13 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -198,3 +201,78 @@ def test_dry_run_end_to_end(llama_backend: Path) -> None:
         assert f"Machine: {socket.gethostname()};" in report and f"CPU build: {resolved['cpu']['dir']};" in report
     finally:
         shutil.rmtree(dry, ignore_errors=True)
+
+
+def test_run_reports_a_job_that_fails_and_keeps_show_out_of_its_log(llama_backend: Path) -> None:
+    """``stage0.sh run`` on a private tmux server, its job made to fail at once (the read part without the models
+    part): run shows the job's own output and stops with its exit code and the log's path instead of saying it
+    started; the log holds the job's output and nothing of show; show reports the failure and leaves the log as it
+    was."""
+    pytest.importorskip("torch")
+    if shutil.which("tmux") is None:
+        pytest.skip("tmux is not installed")
+    resolved = json.loads(llama_backend.read_text())
+    run = ROOT / "runs" / f"run-test-{os.getpid()}"
+    session = f"ko-suda-test-{os.getpid()}"
+    tmux_dir = tempfile.mkdtemp(prefix="kt", dir="/tmp")
+    env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE", "KO_SUDA_SESSION")}
+    env.update({"PY": sys.executable, "KO_SUDA_LLAMA_CPP": resolved["root"], "RUN": str(run), "PARTS": "read",
+                "SESSION": session, "REQUIRE_GPU": "0", "TMUX_TMPDIR": tmux_dir, "START_WAIT": "120"})
+
+    def stage0(action: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(["bash", "scripts/ncp/stage0.sh", action], cwd=ROOT, env=env, capture_output=True,
+                              text=True, timeout=600, check=False)
+
+    try:
+        done = stage0("run")
+        log = run / "stage0.log"
+        assert done.returncode == 1, done.stdout + done.stderr
+        assert "started in tmux session" not in done.stdout
+        assert "== read" in done.stdout and "the read part needs the files of the models part" in done.stdout
+        assert "exited with 1 after about" in done.stderr and str(log) in done.stderr
+        text = log.read_text()
+        first = rf"\[[-0-9: ]+\] job started on \S+ in tmux session '{session}': \S*bash {ROOT}/scripts/ncp/stage0.sh fg"
+        assert re.fullmatch(first, text.splitlines()[0]), text.splitlines()[0]
+        assert "llama.cpp: ready for the CPU cells" in text and "the read part needs the files" in text
+        assert text.splitlines()[-1].endswith("job exited with 1")
+        assert "no reading yet" not in text and "nothing has run yet" not in text
+        assert (run / "stage0.exit").read_text().strip() == "1"
+        listed = subprocess.run(["tmux", "has-session", "-t", f"={session}"], env=env, capture_output=True, check=False)
+        assert listed.returncode != 0
+        shown = stage0("show")
+        assert shown.returncode == 0, shown.stderr
+        assert "no reading yet" in shown.stdout and "the last detached run FAILED (exit 1)" in shown.stdout
+        assert log.read_text() == text
+    finally:
+        subprocess.run(["tmux", "kill-server"], env=env, capture_output=True, check=False)
+        shutil.rmtree(tmux_dir, ignore_errors=True)
+        shutil.rmtree(run, ignore_errors=True)
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGHUP])
+def test_a_stop_signal_unwinds_so_that_servers_are_stopped(tmp_path: Path, sig: signal.Signals) -> None:
+    """What a stopped detached run sends ko_suda.stage0 (SIGTERM; SIGHUP from a closed terminal) ends it as an
+    exception: a ``with`` block's exit runs, as engine.Server's does to stop its llama-server."""
+    marker = tmp_path / "stopped"
+    code = f"""
+import contextlib, time
+from ko_suda.stage0 import _exit_on_signals
+
+_exit_on_signals()
+
+@contextlib.contextmanager
+def server():
+    try:
+        yield
+    finally:
+        open({str(marker)!r}, "w").write("stopped")
+
+with server():
+    print("ready", flush=True)
+    time.sleep(30)
+"""
+    child = subprocess.Popen([sys.executable, "-c", code], cwd=ROOT, stdout=subprocess.PIPE, text=True)
+    assert child.stdout is not None and child.stdout.readline().strip() == "ready"
+    child.send_signal(sig)
+    assert child.wait(timeout=10) == 128 + sig and marker.read_text() == "stopped"
+    child.stdout.close()

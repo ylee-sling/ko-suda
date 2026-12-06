@@ -46,6 +46,7 @@ import math
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -671,6 +672,8 @@ def cells(args: argparse.Namespace) -> int:
     """The cells of one device (module docstring). Returns 0 if every cell is done."""
     run = Path(args.run)
     plan = _plan(args)
+    if not (run / "models.json").exists():
+        raise SystemExit(f"{run / 'models.json'} is missing: the models part has not finished")
     info = json.loads((run / "models.json").read_text())
     backend = json.loads(Path(args.backend).read_text())
     side = backend.get(args.device)
@@ -1157,6 +1160,8 @@ def render(result: Mapping[str, Any]) -> str:
 
 def read(args: argparse.Namespace) -> int:
     run = Path(args.run)
+    if not (run / "models.json").exists():
+        raise SystemExit(f"{run / 'models.json'} is missing: the models part has not finished, so there is nothing to read")
     result = read_stage0(run)
     write_json(run / "stage0.json", result)
     (run / "stage0.md").write_text(render(result), encoding="utf-8")
@@ -1170,7 +1175,7 @@ def show(args: argparse.Namespace) -> int:
         print((run / "stage0.md").read_text(encoding="utf-8"))
         return 0
     if not (run / "models.json").exists():
-        print(f"{run}: nothing has run yet (no models.json)")
+        print(f"{run}: no reading yet: the models part has not finished (no models.json)")
         return 0
     print(f"{run}: no reading yet. Cells so far:")
     for path in sorted((run / "cells").glob("**/cell.json")) if (run / "cells").exists() else []:
@@ -1240,7 +1245,21 @@ def preflight(args: argparse.Namespace) -> int:
     return 0 if not problems else 1
 
 
+def _exit_on_signals() -> None:
+    """SIGTERM and SIGHUP end this process as ``SystemExit(128 + signal)``, so that it unwinds: every llama-server
+    it started (each in a session of its own, ``engine.Server``) is stopped on the way out, and a stopped detached
+    run (``scripts/ncp/detached.sh``) leaves nothing holding the GPU. A cell catches ``Exception`` only, so the
+    signal is not recorded as a failed cell."""
+
+    def stop(signum: int, _frame: Any) -> None:
+        raise SystemExit(128 + signum)
+
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, stop)
+
+
 def main(argv: list[str] | None = None) -> int:
+    _exit_on_signals()
     parser = argparse.ArgumentParser(description="ko-suda Stage 0", epilog=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="cmd", required=True)

@@ -280,8 +280,16 @@ the release's CPU build beside it (sha256 as pinned), and reported it ready for 
 not the GPU cells; the dry run then finished 44 of 44 cells in 91 s (*measured*); `check` and `run` stopped at the
 missing GPU build, as they must. How builds are told apart (the devices `llama-server --list-devices` prints, the
 commit `--version` prints), which tmux sessions block and what may be installed where are tested on fake
-executables and copies of `env.sh` (`tests/test_env.py`). The suite is 79 tests on Python 3.12 (*measured*, same
-sandbox); the 61 that need neither torch nor llama.cpp also pass on Python 3.13.
+executables and copies of `env.sh` (`tests/test_env.py`).
+
+The detached run, rewritten on 6 December 2026 after its first try on `suda-l4` (the session's command logged only
+`show`'s output, so the error that stopped `fg` was lost and the session closed): tested on private tmux servers in
+the sandbox. A job gets the environment of the shell that started it, not an older tmux server's; its stdout and
+stderr reach its log and its exit code its `.exit` file; `stage0.sh run` with a job that fails at once shows the
+job's own error and stops with its exit code and the log's path, and the log holds nothing of `show`; a killed
+session or an attached Ctrl-C stops the job (12 of 12 tries each way recorded, no process left). The suite is 88
+tests on Python 3.12 (*measured*, same sandbox); the 69 that need neither torch nor llama.cpp also pass on Python
+3.13.
 
 Not testable in the sandbox: the Hub's real answers and the gated downloads, the conversion of the real
 checkpoints, the CUDA build on the L4, and every number.

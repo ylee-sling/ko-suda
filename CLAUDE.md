@@ -32,7 +32,7 @@ exists yet.**
 ```bash
 python -m pytest        # must pass; the end-to-end dry run needs llama.cpp b13002 (KO_SUDA_LLAMA_CPP), else it is skipped
 ruff check .            # must pass
-shellcheck -x scripts/ncp/stage0.sh
+shellcheck -x scripts/ncp/stage0.sh scripts/ncp/detached.sh
 ```
 
 ## Tests
@@ -40,7 +40,8 @@ shellcheck -x scripts/ncp/stage0.sh
 - A reference is computed independently of the function under test: by hand, by an explicit loop, or by another
   library (gguf-py's quantisers, Jinja's rendering, SentencePiece). Fixed seeds; values, not only shapes; CPU.
 - The dry run (`tests/test_stage0.py::test_dry_run_end_to_end`) runs the machine's own script on stand-ins.
-- `tests/test_env.py` builds llama.cpp layouts from fake executables and runs copies of `env.sh` in bash.
+- `tests/test_env.py` builds llama.cpp layouts from fake executables and runs copies of `env.sh` in bash; its
+  detached-job tests run on a private tmux server (`TMUX_TMPDIR`) and are skipped without tmux.
 - No ported test is dropped or weakened silently.
 
 ## The machine (`ylee@suda-l4`; `scripts/ncp/env.sh` enforces what a script can)
@@ -62,6 +63,12 @@ The directory's name `scripts/ncp/` is historical: the scripts run on ko-suda's 
   `~/chat-VPA/runs/assets/llama.cpp` are read, after ko-suda's own paths, only where those do not exist.
 - One GPU job at a time: `tmux ls` and `nvidia-smi` are checked before any GPU part. Another `ko-suda-*` tmux
   session blocks a run (other sessions are listed, not blocking); so does another process holding 1,024 MiB or
-  more of the L4. Long jobs run detached in tmux; targets are `-t "=name"`. Never `git pull` while a script runs.
+  more of the L4. Targets are `-t "=name"`. Never `git pull` while a script runs.
+- Long jobs run detached through `start_tmux` (env.sh) and `scripts/ncp/detached.sh`: tmux execs the wrapper
+  directly; the job gets the environment of the shell that started it (not the tmux server's); everything it
+  prints goes to its log (`RUN/stage0.log`) and its exit code to `RUN/stage0.exit`. `run` shows the first
+  `START_WAIT` (30) seconds and fails with the job's error if it ends badly in them. `tmux kill-session` or Ctrl-C
+  stops the job, and ko_suda.stage0 stops its llama-servers on SIGTERM or SIGHUP. `show` says whether the job is
+  running, failed or finished, and never writes to the log.
 - Gemma 3 is gated on the Hub: `HF_TOKEN` or `hf auth login` on the machine, with the terms accepted.
 - Commands for the author are short: anything long goes into a script.

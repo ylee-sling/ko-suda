@@ -21,9 +21,12 @@
 #                                      build and a build that lists the L4), the Hub's answer for the three Gemma 3
 #                                      repositories with this machine's token, the terms pages, free space, tmux ls
 #                                      and nvidia-smi
-#   bash scripts/ncp/stage0.sh run     start in tmux (session ko-suda-s0) and return; the default action
-#   bash scripts/ncp/stage0.sh show    the reading (what the author pastes back), or where the run stands
-#   bash scripts/ncp/stage0.sh fg      the run in the foreground (what the tmux session executes)
+#   bash scripts/ncp/stage0.sh run     the run detached in tmux (session ko-suda-s0), its output in RUN/stage0.log
+#                                      and its exit code in RUN/stage0.exit; the first START_WAIT [30] seconds are
+#                                      shown, and a run that fails in them stops this with its error. The default
+#   bash scripts/ncp/stage0.sh show    the reading (what the author pastes back), or where the run stands: running,
+#                                      failed (with the log's last lines) or finished
+#   bash scripts/ncp/stage0.sh fg      the run in the foreground (what the tmux session executes; no log file)
 #   bash scripts/ncp/stage0.sh tests   the test suite (CPU, a few minutes)
 #
 # Its parts (PARTS), in this order, each cell skipped once done (a cell that stops is run again whole):
@@ -37,7 +40,8 @@
 # source, build or machine stops (finish a run with the builds it started with, or start another RUN).
 #
 # Variables (defaults in brackets): RUN [runs/stage0]   ASSETS [runs/assets]   PARTS ["models cpu gpu read"]
-# THREADS [4]   SESSION [ko-suda-s0]   KO_SUDA_LLAMA_CPP, PY, ALLOW_BUSY_GPU, ALLOW_OTHER_TMUX (env.sh)   HF_TOKEN
+# THREADS [4]   SESSION [ko-suda-s0]   KO_SUDA_LLAMA_CPP, PY, ALLOW_BUSY_GPU, ALLOW_OTHER_TMUX, START_WAIT (env.sh)
+# HF_TOKEN
 # (Gemma 3 is gated on the Hub; or `hf auth login`). For the dry run: DRY [runs/dry]. Never shuts the machine down.
 # Do not git pull while it runs.
 set -euo pipefail
@@ -64,6 +68,12 @@ need() {
   if [[ " $PARTS " == *" gpu "* ]]; then echo gpu; else echo cpu; fi
 }
 
+# models_done: RUN/models.json lists the files (the models part has finished).
+models_done() {
+  [[ -f "$RUN/models.json" ]] \
+    && "$PY" -c "import json, sys; sys.exit(0 if json.load(open(sys.argv[1])).get('variants') else 1)" "$RUN/models.json"
+}
+
 fg() {
   mkdir -p "$RUN"
   ensure_setup "$(need)"
@@ -73,8 +83,11 @@ fg() {
   local part
   for part in $PARTS; do
     log "== $part"
+    if [[ "$part" != models ]] && ! models_done; then
+      die "the $part part needs the files of the models part, which has not finished ($RUN/models.json): PARTS must include models"
+    fi
     case "$part" in
-      models) if [[ -f "$RUN/models.json" ]] && "$PY" -c "import json, sys; sys.exit(0 if json.load(open(sys.argv[1])).get('variants') else 1)" "$RUN/models.json"; then
+      models) if models_done; then
                 log "models: done ($RUN/models.json)"
               else
                 ( online; "$PY" "${STAGE0[@]}" models --run "$RUN" --assets "$ASSETS" --backend "$RUN/backend.json" --threads "$THREADS" )
@@ -137,15 +150,14 @@ case "$ACTION" in
           log "setup done (the line 'ready for:' above says what can run)" ;;
   run)    ensure_setup "$(need)"
           check_quiet
-          start_tmux "$SESSION" "$RUN/stage0.log" "bash scripts/ncp/stage0.sh fg; bash scripts/ncp/stage0.sh show" ;;
+          start_tmux "$SESSION" "$RUN/stage0.log" "$BASH" "$ROOT/scripts/ncp/stage0.sh" fg
+          echo "  then:   bash scripts/ncp/stage0.sh show" ;;
   fg)     fg ;;
   dry)    dry ;;
   check)  check ;;
   show)   [[ -x "$PY" ]] || die "$PY is missing (bash scripts/ncp/stage0.sh setup)"
           "$PY" "${STAGE0[@]}" show --run "$RUN"
-          if [[ ! -f "$RUN/stage0.md" && -f "$RUN/stage0.log" ]]; then
-            echo; echo "last lines of $RUN/stage0.log:"; tail -n 15 "$RUN/stage0.log"
-          fi ;;
+          job_status "$SESSION" "$RUN/stage0.log" ;;
   tests)  ensure_setup dry tests
           "$PY" -m pytest -q -p no:cacheprovider --basetemp "$TMPDIR/pytest" ;;
   *)      die "usage: stage0.sh [setup|dry|check|run|show|fg|tests]" ;;

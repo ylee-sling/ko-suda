@@ -25,6 +25,9 @@
 #   * One GPU job at a time: a GPU part does not start while another process holds at least 1,024 MiB of the GPU's
 #     memory (nvidia-smi) or while another ko-suda tmux session exists (tmux ls). Other tmux sessions are listed and
 #     do not block: the GPU is not shared with another project.
+#   * Long jobs run detached in tmux through detached.sh (start_tmux): with the environment of the shell that started
+#     them, not the tmux server's; everything they print in their log; their exit code beside it. The first
+#     START_WAIT seconds are watched, so that a job that fails at once is reported, not announced as started.
 #   * tmux targets are matched exactly ("=name"; a bare -t matches by prefix).
 #
 # Variables (defaults in brackets):
@@ -34,6 +37,7 @@
 #   REQUIRE_GPU        [1]    0: run without a GPU (the dry run)
 #   ALLOW_BUSY_GPU     [0]    1: start although another process holds GPU memory
 #   ALLOW_OTHER_TMUX   [0]    1: start although another ko-suda tmux session exists
+#   START_WAIT         [30]   seconds of a detached job watched before start_tmux returns
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT" || exit 1
@@ -259,10 +263,11 @@ ensure_setup() {
 }
 
 # other_tmux: the ko-suda tmux sessions other than the one this runs in (one per line; nothing if there are none).
+# A job started by start_tmux knows its session from KO_SUDA_SESSION; an interactive tmux shell asks tmux.
 other_tmux() {
-  local own=""
+  local own="${KO_SUDA_SESSION:-}"
   command -v tmux >/dev/null || return 0
-  if [[ -n "${TMUX:-}" ]]; then own="$(tmux display-message -p '#S' 2>/dev/null || true)"; fi
+  if [[ -z "$own" && -n "${TMUX:-}" ]]; then own="$(tmux display-message -p '#S' 2>/dev/null || true)"; fi
   tmux ls -F '#{session_name}' 2>/dev/null | grep '^ko-suda' | grep -vxF "${own:-}" || true
 }
 
@@ -286,22 +291,113 @@ check_quiet() {
   log "the L4 is free: ${used:-0} MiB in use"
 }
 
-# start_tmux <session> <log> <command...>: run a command detached, its variables passed explicitly (a running
-# tmux server would otherwise hand its own, older environment to the new session).
+# log_size <file>: its size in bytes (0 if it does not exist).
+log_size() {
+  if [[ -f "$1" ]]; then wc -c < "$1" | tr -d ' '; else echo 0; fi
+}
+
+# job_env <session>: this shell's exported environment as lines bash can source, the variables a script names in
+# PASS_VARS and PY exported too, and KO_SUDA_SESSION naming the session (what detached.sh gives the job).
+job_env() {
+  local name
+  for name in $(compgen -e); do
+    case "$name" in
+      _|PWD|OLDPWD|SHLVL|TMUX|TMUX_PANE|TERM|SHELLOPTS|BASHOPTS|BASH_*|KO_SUDA_SESSION) continue ;;
+    esac
+    printf 'export %s=%q\n' "$name" "${!name-}"
+  done
+  for name in ${PASS_VARS:-} PY; do
+    if [[ -n "${!name+set}" ]]; then printf 'export %s=%q\n' "$name" "${!name}"; fi
+  done
+  printf 'export KO_SUDA_SESSION=%q\n' "$1"
+}
+
+# watch_job <session> <log> <seconds> <offset>: the first <seconds> of a detached job, what it appends to <log>
+# after byte <offset> shown as it comes. Returns 0 if the job is still running at the end, or has ended with 0;
+# otherwise 1, after saying how it ended.
+watch_job() {
+  local session="$1" logfile="$2" seconds="$3" shown="$4" status="${2%.log}.exit" waited=0 code="" size
+  while :; do
+    if [[ -f "$status" ]]; then code="$(<"$status")"; fi
+    size="$(log_size "$logfile")"
+    if (( size > shown )); then              # exactly the bytes up to size; tail may meet SIGPIPE when the log grows
+      tail -c "+$((shown + 1))" "$logfile" | head -c "$((size - shown))" || true
+      shown="$size"
+    fi
+    if [[ -n "$code" ]]; then
+      if [[ "$code" == 0 ]]; then
+        log "the job in tmux session '$session' has already finished (exit 0); its log: $logfile"
+        return 0
+      fi
+      echo "error: the job in tmux session '$session' exited with $code after about ${waited} s (above); its log: $logfile" >&2
+      return 1
+    fi
+    if ! tmux has-session -t "=$session" 2>/dev/null; then
+      sleep 1
+      if [[ -f "$status" ]]; then continue; fi
+      echo "error: tmux session '$session' ended without recording an exit code (killed?); its log: $logfile" >&2
+      return 1
+    fi
+    if (( waited >= seconds )); then return 0; fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+}
+
+# start_tmux <session> <log> <command...>: run a command in a new detached tmux session through detached.sh (its
+# rules: this shell's environment, everything printed appended to <log>, the exit code in <log>'s .exit file), then
+# watch its first START_WAIT [30] seconds. Stops with the job's exit code and log if it ends badly in that time;
+# otherwise says where it runs. tmux execs the words given directly: no shell parses them.
 start_tmux() {
-  local session="$1" logfile="$2"; shift 2
+  local session="$1" logfile="$2" envfile offset word
+  shift 2
   command -v tmux >/dev/null || die "tmux is not installed; run the script with 'fg' in the foreground"
   if tmux has-session -t "=$session" 2>/dev/null; then
-    die "tmux session '$session' already exists (tmux attach -t '=$session')"
+    die "tmux session '$session' already exists: a job runs there (tmux attach -t '=$session')"
   fi
-  mkdir -p "$(dirname "$logfile")"
-  local env_args=() name
-  for name in $PASS_VARS PY KO_SUDA_LLAMA_CPP KO_SUDA_LLAMA_SRC KO_SUDA_LLAMA_CPU_BIN KO_SUDA_LLAMA_GPU_BIN REQUIRE_GPU \
-      ALLOW_BUSY_GPU ALLOW_OTHER_TMUX HF_TOKEN HF_HOME; do
-    if [[ -n "${!name:-}" ]]; then env_args+=(-e "$name=${!name}"); fi
+  for word in "$@"; do
+    [[ "$word" != *";" ]] || die "start_tmux: '$word' ends with ';', which tmux takes for a command separator"
   done
-  tmux new-session -d -s "$session" -c "$ROOT" "${env_args[@]}" "$* 2>&1 | tee -a '$logfile'"
-  echo "started in tmux session '$session'"
-  echo "  watch:  tmux attach -t '=$session'      (detach: Ctrl-b d)"
-  echo "  log:    tail -n 20 $logfile"
+  mkdir -p "$(dirname "$logfile")" "$TMPDIR"
+  rm -f "${logfile%.log}.exit"
+  offset="$(log_size "$logfile")"
+  envfile="$(mktemp "$TMPDIR/job-$session.XXXXXX")"                     # mode 600: it can hold HF_TOKEN
+  job_env "$session" > "$envfile"
+  if ! tmux new-session -d -s "$session" -c "$ROOT" "$BASH" "$ROOT/scripts/ncp/detached.sh" "$envfile" "$logfile" "$@"; then
+    rm -f "$envfile"
+    die "tmux could not start session '$session'"
+  fi
+  if ! watch_job "$session" "$logfile" "${START_WAIT:-30}" "$offset"; then
+    rm -f "$envfile"                          # left only if the job never read it
+    exit 1
+  fi
+  if tmux has-session -t "=$session" 2>/dev/null; then
+    echo "started in tmux session '$session': running after ${START_WAIT:-30} s"
+    echo "  watch:  tmux attach -t '=$session'      (detach: Ctrl-b d)"
+    echo "  log:    tail -f $logfile"
+  fi
+}
+
+# job_status <session> <log>: where the detached job of <session> stands (printed; never written to <log>).
+job_status() {
+  local session="$1" logfile="$2" status="${2%.log}.exit" code
+  if command -v tmux >/dev/null && tmux has-session -t "=$session" 2>/dev/null; then
+    echo
+    echo "running in tmux session '$session' (tmux attach -t '=$session'); last lines of $logfile:"
+    tail -n 15 "$logfile" 2>/dev/null || true
+  elif [[ -f "$status" ]]; then
+    code="$(<"$status")"
+    echo
+    if [[ "$code" == 0 ]]; then
+      echo "the last detached run finished (exit 0); its log: $logfile"
+    else
+      echo "the last detached run FAILED (exit $code); last lines of $logfile:"
+      tail -n 30 "$logfile" 2>/dev/null || true
+    fi
+  elif [[ -f "$logfile" ]]; then
+    echo
+    echo "no tmux session '$session' and no exit code recorded; last lines of $logfile:"
+    tail -n 15 "$logfile" 2>/dev/null || true
+  fi
+  return 0
 }

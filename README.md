@@ -39,8 +39,9 @@ On ko-suda's own VM (`ylee@suda-l4`: one L4, `~/ko-suda/.venv`, llama.cpp b13002
 bash scripts/ncp/stage0.sh setup    # the .venv and llama.cpp found or completed (every action does it first)
 bash scripts/ncp/stage0.sh dry      # the whole pipeline on tiny stand-ins, CPU only, a few minutes
 bash scripts/ncp/stage0.sh check    # Python, llama.cpp, Hub access, free space, tmux ls, nvidia-smi
-bash scripts/ncp/stage0.sh run      # Stage 0 in tmux (session ko-suda-s0), about 1 hour 15 minutes
-bash scripts/ncp/stage0.sh show     # the reading
+bash scripts/ncp/stage0.sh run      # Stage 0 in tmux (session ko-suda-s0), about 1 hour 15 minutes;
+                                    # its output in runs/stage0/stage0.log, its exit code in runs/stage0/stage0.exit
+bash scripts/ncp/stage0.sh show     # the reading, or whether the run is running, failed or finished
 ```
 
 `python -m ko_suda.env llama` says what it finds of llama.cpp and what it is ready for.
