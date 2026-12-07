@@ -14,8 +14,11 @@ from __future__ import annotations
 import copy
 import json
 import math
+import os
 import random
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -43,6 +46,7 @@ from ko_suda.train import (  # noqa: E402
 )
 
 PAIRS = [{"user": f"야 오늘 {i}번째 얘기야", "buddy": f"오 {i}번째라니 벌써? 재밌겠다 ㅋㅋ"} for i in range(11)]
+ROOT = Path(__file__).resolve().parent.parent
 
 
 def tiny_causal(seed: int = 0):
@@ -298,6 +302,81 @@ def test_training_lowers_the_loss_and_resumes(tmp_path: Path, tiny_models: dict[
     with pytest.raises(SystemExit):
         train_adapter(Path(tiny_models["qat"]), tmp_path / "data", tmp_path / "run", epochs=6.0,
                       **{**settings, "rank": 8})
+
+
+def test_a_restarted_run_logs_each_step_once(tmp_path: Path, tiny_models: dict[str, str]) -> None:
+    """The pilot's first train stopped after logging its step-0 evaluation, before any save: the restart logs that
+    evaluation again, so the earlier row goes. A resumed run drops the rows logged after its last save."""
+    persona = {"banmal": "너는 친구야.", "jondaemal": "당신은 말동무예요."}
+    kept = [{"number": n, "spec": {"register": "banmal", "facts": []}, "pairs": PAIRS[:4]} for n in range(16)]
+    sft.build(kept, Path(tiny_models["qat"]) / "tokenizer.model", persona, tmp_path / "data", heldout_per_mille=200)
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "metrics.jsonl").write_text(json.dumps({"step": 0, "kind": "eval", "nll_all": 99.0}) + "\n")
+    settings = dict(device="cpu", dtype="float32", rank=4, alpha=8.0, batch=4, lr=5e-3, log_every=2, save_every=2)
+    info = train_adapter(Path(tiny_models["qat"]), tmp_path / "data", run, epochs=1.0, **settings)
+    rows = [json.loads(line) for line in (run / "metrics.jsonl").read_text().splitlines()]
+    keys = [(row["step"], row["kind"]) for row in rows]
+    assert len(keys) == len(set(keys)) and keys[0] == (0, "eval") and rows[0]["nll_all"] != 99.0
+    assert keys[-1][0] == info["step"] == info["config"]["steps"] >= 2
+    with open(run / "metrics.jsonl", "a", encoding="utf-8") as handle:          # logged after the last save
+        handle.write(json.dumps({"step": info["step"] + 1, "kind": "train", "loss": 1.0}) + "\n")
+    train_adapter(Path(tiny_models["qat"]), tmp_path / "data", run, epochs=1.0, **settings)
+    assert [json.loads(line) for line in (run / "metrics.jsonl").read_text().splitlines()] == rows
+
+
+# What the pilot's first train did (7 December 2026), on CPU: transformers 5.26 kernelizes every model it loads, and
+# again when ``train()`` changes the mode, then for the device the model is on. On the L4 that fetched
+# ``kernels-community/rotary`` v2 from the Hub, offline. Here the kernelization is pointed at ``xpu``, a device of
+# the same mapping entry that needs no driver, so the same fetch is attempted without a GPU.
+KERNEL_PROBE = """
+import json, sys
+import torch, transformers
+import transformers.integrations.hub_kernels as hub
+from ko_suda.train import load_student
+
+calls = []
+original = hub._kernels_kernelize
+def counted(*args, **kwargs):
+    calls.append(str(kwargs.get("device")))
+    return original(*args, **kwargs)
+hub._kernels_kernelize = counted
+
+out = {}
+stock = transformers.AutoModelForCausalLM.from_pretrained(sys.argv[1], dtype=torch.float32)
+out["stock_use_kernels"] = stock.use_kernels
+stock._kernels_device = "xpu"
+try:
+    stock.train()
+    out["stock_error"] = None
+except ValueError as error:
+    out["stock_error"] = str(error)
+out["stock_calls"], calls[:] = list(calls), []
+model = load_student(sys.argv[1], "float32", torch.device("cpu"))
+model._kernels_device = "xpu"
+for mode in (True, False, True):
+    model.train(mode)
+ids = torch.tensor([[2, 5, 6, 7]])
+model.model(input_ids=ids, attention_mask=torch.ones_like(ids), use_cache=False)
+out.update(calls=calls, use_kernels=model.use_kernels, attention=model.config._attn_implementation)
+print(json.dumps(out))
+"""
+
+
+def test_the_student_loads_without_hub_kernels(tmp_path: Path, tiny_models: dict[str, str]) -> None:
+    """``load_student`` never kernelizes, even with ``USE_HUB_KERNELS`` unset and the model switched between
+    training and inference; loaded the stock way, the same checkpoint fails as the pilot did, offline."""
+    env = {k: v for k, v in os.environ.items() if k not in ("USE_HUB_KERNELS", "PYTHONPATH")}
+    env.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_HOME=str(tmp_path / "hf"),
+               HF_HUB_CACHE=str(tmp_path / "hf" / "hub"))
+    done = subprocess.run([sys.executable, "-c", KERNEL_PROBE, tiny_models["qat"]], cwd=ROOT, env=env,
+                          capture_output=True, text=True, timeout=300, check=False)
+    assert done.returncode == 0, done.stderr[-2000:]
+    out = json.loads(done.stdout.strip().splitlines()[-1])
+    assert out["stock_use_kernels"] is True and out["stock_calls"] == ["cpu", "xpu"]
+    assert out["stock_error"] is not None and "Version 2 of 'kernels-community/rotary' is not available in the " \
+        "local cache and Hugging Face Hub is in offline mode" in out["stock_error"]
+    assert out["calls"] == [] and out["use_kernels"] is False and out["attention"] == "sdpa"
 
 
 # --- the resumable writer --------------------------------------------------------------------------------------------

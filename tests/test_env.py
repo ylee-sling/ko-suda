@@ -332,6 +332,14 @@ def test_env_sh_chooses_the_repository_s_own_first(tmp_path: Path) -> None:
     assert values(shell(tmp_path, SHOW, {"PY": f"{repo}/.venv/bin/python"}))["OWNED"] == "1"
 
 
+def test_env_sh_keeps_hub_kernels_off_online_or_not(tmp_path: Path) -> None:
+    """Every script runs offline and with no Hub kernel; ``online`` lifts the first only (``load_student``)."""
+    show = ('echo "KERNELS=$(printenv USE_HUB_KERNELS)"; echo "OFFLINE=$(printenv HF_HUB_OFFLINE)"; online; '
+            'echo "KERNELS_ONLINE=$(printenv USE_HUB_KERNELS)"; echo "OFFLINE_ONLINE=$(printenv HF_HUB_OFFLINE)"')
+    got = values(shell(tmp_path.resolve(), show, {"USE_HUB_KERNELS": "YES"}))
+    assert got == {"KERNELS": "0", "OFFLINE": "1", "KERNELS_ONLINE": "0", "OFFLINE_ONLINE": "0"}
+
+
 def fake_tmux(tmp_path: Path, sessions: list[str], own: str = "ko-suda-s0") -> None:
     listed = "\\n".join(sessions)
     executable(tmp_path / "bin" / "tmux", f"""#!/bin/sh

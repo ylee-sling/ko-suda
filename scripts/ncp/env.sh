@@ -47,6 +47,9 @@ export PYTHONNOUSERSITE=1 TOKENIZERS_PARALLELISM=false HF_HUB_DISABLE_TELEMETRY=
 # Nothing is written outside runs/: no bytecode next to the sources, temporary files under runs/tmp, and no
 # download unless a part asks for it (online).
 export PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+# No layer is swapped for a kernel fetched from the Hub, online or not: transformers 5.26 kernelizes every model it
+# loads unless this is 0 (ko_suda.train.load_student also asks for none).
+export USE_HUB_KERNELS=0
 export TMPDIR="$ROOT/runs/tmp"
 mkdir -p "$TMPDIR"
 

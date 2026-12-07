@@ -2,8 +2,10 @@
 
 Status: **registered on 6 December 2026, built and dry-run in the sandbox. The author confirmed T1 to T7 on 6
 December 2026 and T10 to T20 on 7 December 2026, after the first `check` on `suda-l4`, with the length band, the
-register rule, gates G5 and G6 and the teacher's request amended before the pilot (Section 2a). The pilot has not
-run.** After the pilot has run, this document is frozen: a later change is a deviation recorded in Section 13.
+register rule, gates G5 and G6 and the teacher's request amended before the pilot (Section 2a). The pilot started
+on 7 December 2026: `teacher`, `gen` and `build` finished; `train` stopped at its first step on a fetch of a Hub
+kernel, which is fixed (Section 13), and the pilot resumes at `train`.** After the pilot has run, this document is
+frozen: a later change is a deviation recorded in Section 13.
 
 Every number says what it is: *measured* (by which run), *reported* (by which source) or *predicted* (by which
 reasoning). Nothing about a fine-tuned model is measured yet.
@@ -165,7 +167,10 @@ render and tokenise the prompts of 32 examples exactly as the builder did, or th
 `ko_suda.train` and `ko_suda.export` (T16). The adapter is merged into a copy of the checkpoint tensor by tensor
 (W + (alpha / rank) B A in float32, stored in bfloat16), the pinned converter writes BF16, `llama-quantize` writes
 Q4_0 as Stage 0 made `qat-q4_0`, and every Q4_0 block of the file must equal Q4_0 of the merged checkpoint
-(gate E).
+(gate E). The fine-tune runs on the installed torch and transformers alone: no layer is replaced by a kernel
+fetched from the Hub (`use_kernels=False` in `load_student`, `USE_HUB_KERNELS=0` in `env.sh`), and attention is
+PyTorch's scaled dot-product attention (`sdpa`, the one transformers 5.26.0 chooses for this checkpoint when none
+is named, now named). Added on 7 December 2026 (Section 13).
 
 ## 8. Gates and reading rules
 
@@ -227,8 +232,8 @@ build): the dry run finished in 67 s with 6 of 6 cells done; the filters left ou
 none of the probes' lines; the engine's prompt was the builder's in 4 of 4; the exported Q4_0 file was block for
 block Q4_0 of the merged checkpoint (4,352 of 4,352); the full phase's kept dialogues began with the pilot's.
 Again on 7 December 2026 with Section 2a's rules (same sandbox): the dry run's test finished in 65 s with the same
-checks holding. The suite is 212 tests on Python 3.12 (*measured*, same sandbox, 7 December 2026); the 178 that
-need neither torch nor llama.cpp also pass on Python 3.13. The register rule is tested on sentences labelled by
+checks holding. The suite is 215 tests on Python 3.12 (*measured*, same sandbox, 7 December 2026, with Section
+13's fix); the 179 that need neither torch nor llama.cpp also pass on Python 3.13. The register rule is tested on sentences labelled by
 hand, on replies of either register, and against Stage 0's measure on the development lines, where both find a
 polite sentence in the same 27 lines, the probes' deliberately polite ones (`tests/test_endings.py`).
 
@@ -243,3 +248,26 @@ Pending: every cell is `--` until the pilot runs.
 ## 13. Deviations
 
 None. (Section 2a is an amendment made before the pilot, not a deviation.)
+
+**Incident of 7 December 2026, during the pilot.** *Reported by the author* from `runs/stage1/pilot/stage1.log`
+on `suda-l4`: `teacher`, `gen` (7,680 raw dialogues) and `build` finished; `train` stopped at once with
+`ValueError: Version 2 of 'kernels-community/rotary' is not available in the local cache and Hugging Face Hub is
+in offline mode`.
+
+- *Cause*, read in the installed transformers 5.26.0 and kernels 0.19.1 (which transformers requires) and
+  reproduced in the sandbox on CPU: transformers 5.26 kernelizes every model it loads unless `use_kernels=False`
+  or `USE_HUB_KERNELS=0`, and kernelizes it again, for the device the model is on, when `train()` or `eval()`
+  changes the mode. `load_student` loaded the model on the CPU (where no kernel replaces Gemma 3's layers) and
+  moved it to the L4; by the code, the step-0 evaluation then runs (in the mode the model was loaded in) and the
+  first `train()` kernelizes it for CUDA, which asked the Hub for the rotary embedding's kernel under
+  `HF_HUB_OFFLINE=1`. Online, it would have trained on code fetched at run time.
+- *Fix*: `load_student` loads with `use_kernels=False` and `attn_implementation="sdpa"`, and refuses a model that
+  comes back kernelized; `env.sh` exports `USE_HUB_KERNELS=0` for every part; a restarted fine-tune drops the rows
+  its stopped attempt logged after its last save (here, the step-0 evaluation), so each step is logged once.
+  `tests/test_sft_train.py` loads a stand-in the stock way, which fails with the same error offline, and through
+  `load_student`, which never kernelizes.
+- *What it changes*: nothing registered. The code that trains is Section 7's; attention is the one transformers
+  chooses anyway (`sdpa`: read in its source, and *measured* on the sandbox's stand-in); no training step had run,
+  so no `last.pt` was written (the first save comes at step 100). The pilot resumes at `train`: `teacher` (its benchmark's rules fingerprint is
+  unchanged), `gen` and `build` are done and skipped. A replay on the dry run's stand-ins, with `train` put back
+  to what the failure left, did exactly that.

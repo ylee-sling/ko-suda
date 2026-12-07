@@ -8,8 +8,9 @@ and `docs/guardrail_spec.md` is the guardrail's.
 as the student path; its figures are in `docs/stage0.md`, Section 9, as the author reported them. Stage 1 is
 registered, built and dry-run in the sandbox; the author confirmed T10 to T20 on 7 December 2026 after its first
 `check` on `suda-l4`, with the length band, the register rule (`ko_suda.endings`), G5, G6 and the teacher's request
-amended before the pilot (`docs/stage1.md`, Section 2a). The pilot has not run: no number about a fine-tuned model
-exists.**
+amended before the pilot (`docs/stage1.md`, Section 2a). The pilot started on 7 December 2026: `teacher`, `gen`
+and `build` finished; `train` stopped at its first step on a Hub-kernel fetch, now fixed (Section 13), and the
+pilot resumes at `train`. No number about a fine-tuned model exists.**
 
 ## Working agreements
 
@@ -79,6 +80,8 @@ The directory's name `scripts/ncp/` is historical: the scripts run on ko-suda's 
   stops the job, and ko_suda.stage0 stops its llama-servers on SIGTERM or SIGHUP. `show` says whether the job is
   running, failed or finished, and never writes to the log.
 - Gemma 3 is gated on the Hub: `HF_TOKEN` or `hf auth login` on the machine, with the terms accepted.
+- No Hub kernels: `env.sh` exports `USE_HUB_KERNELS=0`, and `ko_suda.train.load_student` loads with
+  `use_kernels=False` and SDPA attention (transformers 5.26 kernelizes every model it loads otherwise).
 - Stage 1 (`scripts/ncp/stage1.sh dry | check | pilot | run | show`) runs under `runs/stage1/`: the teacher's file
   under `runs/assets/models/`, the raw answers under `runs/stage1/rollouts/` (shared by the pilot and the full
   run), each phase under `runs/stage1/pilot/` or `full/`. `run` is refused until the pilot's verdict is go.

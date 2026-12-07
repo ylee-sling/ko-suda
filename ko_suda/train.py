@@ -20,6 +20,9 @@ backward pass, so that no batch's logits over the 262,144-token vocabulary are k
 gradients clipped at norm 1; a batch of ``batch`` examples run as micro-batches of at most ``micro_tokens`` padded
 tokens (halved when memory runs out), each loss divided by the batch's scored tokens, so the gradient is the
 batch's. ``last.pt`` is written every ``save_every`` steps and a stopped run resumes from it exactly.
+
+**The code that runs** is the installed torch and transformers only: no layer is replaced by a kernel fetched
+from the Hub, and attention is PyTorch's scaled dot-product attention (``load_student``).
 """
 
 from __future__ import annotations
@@ -368,13 +371,37 @@ class SFTTrainer:
 
 def load_student(base: Path, dtype: str, device: torch.device) -> Any:
     """The student's checkpoint (Gemma 3's causal model: ``model.model`` is its text model, ``model.lm_head`` its
-    output layer) in ``dtype``."""
+    output layer) in ``dtype``, on PyTorch's own operations.
+
+    transformers 5.26 kernelizes every model it loads unless told not to (``use_kernels`` defaults to true when the
+    environment does not set ``USE_HUB_KERNELS=0``), and again whenever ``train()`` or ``eval()`` changes the mode:
+    on a GPU that replaces layers with code fetched from the Hub at run time (``kernels-community/rotary`` for Gemma
+    3's rotary embedding). Offline that fetch fails, which stopped the pilot's first ``train`` (7 December 2026);
+    online it would train on code that is not in the environment. So no Hub kernel (``use_kernels=False``),
+    attention by PyTorch's scaled dot-product attention (``sdpa``, transformers' default, named), and a model that
+    comes back kernelized all the same is refused."""
     import transformers
 
-    model = transformers.AutoModelForCausalLM.from_pretrained(str(base), dtype=getattr(torch, dtype))
+    model = transformers.AutoModelForCausalLM.from_pretrained(str(base), dtype=getattr(torch, dtype), use_kernels=False,
+                                                              attn_implementation="sdpa")
     if not hasattr(model, "model") or not hasattr(model, "lm_head"):
         raise SystemExit(f"{base} is not a causal model with .model and .lm_head: {type(model).__name__}")
+    if getattr(model, "use_kernels", False):
+        raise SystemExit(f"transformers kernelized {base} with Hub kernels although use_kernels=False was asked")
     return model.to(device)
+
+
+def _keep_metrics_until(run: Path, step: int) -> None:
+    """Drops the rows of ``run/metrics.jsonl`` that a stopped run logged after its last save, all of them if it saved
+    none: the resumed or restarted run logs those steps again, each once."""
+    path = run / "metrics.jsonl"
+    if not path.exists():
+        return
+    lines = [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()] if step else []
+    kept = [line for line in lines if json.loads(line)["step"] <= step]
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text("".join(line + "\n" for line in kept), encoding="utf-8")
+    tmp.replace(path)
 
 
 def train_adapter(base: Path, data: Path, run: Path, epochs: float, device: str = "cuda", dtype: str = "bfloat16",
@@ -397,6 +424,7 @@ def train_adapter(base: Path, data: Path, run: Path, epochs: float, device: str 
     trainer = SFTTrainer(cfg, model, rows, heldout, pad_id, run, where)
     trained = sum(p.numel() for p in trainer.parameters)
     started = time.monotonic()
+    _keep_metrics_until(run, int(payload["step"]) if payload is not None else 0)
     if payload is not None:
         trainer.restore(payload)
         print(f"  resumed {run} at step {trainer.step}", flush=True)
