@@ -2,10 +2,10 @@
 
 Status: **registered on 6 December 2026, built and dry-run in the sandbox. The author confirmed T1 to T7 on 6
 December 2026 and T10 to T20 on 7 December 2026, after the first `check` on `suda-l4`, with the length band, the
-register rule, gates G5 and G6 and the teacher's request amended before the pilot (Section 2a). The pilot started
-on 7 December 2026: `teacher`, `gen` and `build` finished; `train` stopped at its first step on a fetch of a Hub
-kernel, which is fixed (Section 13), and the pilot resumes at `train`.** After the pilot has run, this document is
-frozen: a later change is a deviation recorded in Section 13.
+register rule, gates G5 and G6 and the teacher's request amended before the pilot (Section 2a). The pilot ran on
+`suda-l4` on 7 December 2026: go, every gate held (Section 12), its `train` restarted once after a Hub-kernel
+fetch (Section 13). The full run is next, under the same rules.** The pilot has run, so this document is frozen: a
+later change is a deviation recorded in Section 13.
 
 Every number says what it is: *measured* (by which run), *reported* (by which source) or *predicted* (by which
 reasoning). Nothing about a fine-tuned model is measured yet.
@@ -213,10 +213,11 @@ fine-tuned file's first two conversations.
 | Part | *Predicted* |
 |---|---|
 | `check` | minutes, plus the download of 14.4 GB the first time; the benchmark itself a few minutes |
-| pilot: generation and judging | 49.6 hours by the first `check`'s projection under the registered filters (*reported*, Section 2a); under the amended ones, the next `check`'s. Capped at 10 hours of writing |
-| pilot: fine-tune | 20 to 40 minutes (from about 4 million tokens per epoch and a guessed 10,000 to 15,000 tokens per second) |
+| pilot: generation and judging | 49.6 hours by the first `check`'s projection under the registered filters (*reported*, Section 2a); under the amended ones, the next `check`'s. Capped at 10 hours of writing. *Reported*: 4.32 hours of writing for 7,680 raw dialogues (Section 12) |
+| pilot: fine-tune | 20 to 40 minutes (from about 4 million tokens per epoch and a guessed 10,000 to 15,000 tokens per second). *Reported*: 65.3 minutes for 1,724 steps: the prediction missed |
 | pilot: export, cells, reading | about 20 minutes (Stage 0's whole run took 38) |
 | full run | generation capped at 36 hours of writing in all, resumable; the fine-tune four times the pilot's |
+| full run, from the pilot's *reported* figures (7 December 2026) | Generation: the corpus begins with the pilot's 6,135 kept dialogues (the corpus rules read in number order), so 17,865 more are needed: about 22,400 more raw dialogues at 79.9%, about 12.6 hours at the pilot's 2.03 s of writing per raw dialogue, 16.9 of the 36 hours (which count the pilot's 4.32). The cap would bind only if fewer than 32% of the new dialogues were kept, and gate D (20,000) would fail only under 25%. Fine-tune: about 36,800 examples, about 6,900 steps (3 epochs of 16), about 4.4 hours at the pilot's 2.27 s per step; no time cap, saved every 100 steps. Export, cells and reading as long as the pilot's. In all about 17 hours plus those |
 
 Disk: the teacher 14.4 GB, the merged checkpoints and files about 5 GB a phase, the raw answers well under 1 GB.
 
@@ -243,7 +244,48 @@ on CUDA; every number. `check` is where the teacher is first seen: its output is
 
 ## 12. Results
 
-Pending: every cell is `--` until the pilot runs.
+### Pilot (7 December 2026): go
+
+*Reported by the author* from `PHASE=pilot bash scripts/ncp/stage1.sh show` on `suda-l4` (the job exited 0). The
+reading itself, `runs/stage1/pilot/stage1.md`, has not been pasted here.
+
+| What | *Reported* |
+|---|---|
+| Data | 7,680 raw dialogues; 6,135 passed every rule (79.9%); the first 6,000 used; 4.32 hours of writing |
+| Fine-tune | 9,191 examples, 1,724 steps (3.0 epochs) in 65.3 minutes; held-out NLL 3.997 to 1.681 |
+| File | `ko-suda-s1-pilot-Q4_0.gguf`, 720.4 MB, Q4_0 block check 1.0; probe perplexity 33.86 (float) and 37.34 (Q4_0) |
+| Gates | D, E and G1 to G6 all held: **go** |
+
+Banter under the deploy sampler, the base (Stage 0's `qat-q4_0` file, run again in the same cells) against the
+fine-tuned Q4_0 file, *reported*; the raw sampler's figure where the author gave it:
+
+| Measure | Base | Fine-tuned | Gate |
+|---|---|---|---|
+| Language drift | 4.9% (raw 8.3%) | 0.1% (raw 0.0%) | G1: under 0.5% |
+| Markdown | 1.2% | 0.0% | G2: at most 0.2% |
+| 1 to 3 sentences, short, ended by itself | 94.3% | 100.0% | G3: over 95% |
+| Collapsed by the last turn | 5.0% (raw 30.0%) | 0.0% (raw 0.0%) | G4: lower than the base |
+| A sentence ends politely, in banmal | 1.5% | 0.1% | G6: at most 0.5% |
+| Mean reply length, non-space characters | 16.8 | 21.3 | G5: 19 to 49 |
+
+The base's figures, run again in the same cells, are near but not equal to Stage 0's (Section 1; its polite
+figure was Stage 0's measure); why is not read here. G5 has the least margin of the gates: 21.3 against 19.
+
+The author's reading of the transcripts (the reading's Section 5, `dev-000-food-lunch`, seeds 0 and 1), *reported*
+and not measured: tone and pacing much better; rare glitches of script or word ("정신 lendi?", "ضاف해줄까?",
+"우유주유기"); a word said twice ("제대로 제대로", "딱 딱"); callbacks to things the user never said ("아까 떡볶이
+먹고 싶다고 했잖아", "아까 말한 그 파전에"). G1's drift counts a letter of another script anywhere (the Arabic one)
+and Latin only where it outnumbers the Hangul in the reply, so a stray Latin word in a Korean reply is not
+counted; a word said twice and a callback to something never said are counted by no Stage 1 measure, and the
+guardrail's output `script` check (Han, kana, a Latin majority) would not regenerate the Arabic one. They are for
+Stage 2's registration, written before its reading; Stage 1's rules stay as registered for the full run.
+
+Against the predictions (Section 10): the first `check`'s 49.6 hours under the registered filters became 4.32
+hours of writing under Section 2a's; the fine-tune took 65.3 minutes against a predicted 20 to 40.
+
+### Full run
+
+Pending: every cell is `--` until it runs.
 
 ## 13. Deviations
 

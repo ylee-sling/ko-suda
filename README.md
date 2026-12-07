@@ -9,7 +9,7 @@ evaluation pipeline; the app is elsewhere, and no model weights are here.
 - Plan and decisions: `docs/plan.md`. Stage 0 (the baseline audit) is registered in `docs/stage0.md`.
 
 **Status (7 December 2026): Stage 0 ran on `suda-l4` (verdict go; `docs/stage0.md`, Section 9). Stage 1's
-pilot is under way (`docs/stage1.md`).** No number about a fine-tuned model exists yet.
+pilot ran: go (`docs/stage1.md`, Section 12); the full run is next.**
 
 ## Layout
 

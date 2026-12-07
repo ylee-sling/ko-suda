@@ -8,9 +8,9 @@ and `docs/guardrail_spec.md` is the guardrail's.
 as the student path; its figures are in `docs/stage0.md`, Section 9, as the author reported them. Stage 1 is
 registered, built and dry-run in the sandbox; the author confirmed T10 to T20 on 7 December 2026 after its first
 `check` on `suda-l4`, with the length band, the register rule (`ko_suda.endings`), G5, G6 and the teacher's request
-amended before the pilot (`docs/stage1.md`, Section 2a). The pilot started on 7 December 2026: `teacher`, `gen`
-and `build` finished; `train` stopped at its first step on a Hub-kernel fetch, now fixed (Section 13), and the
-pilot resumes at `train`. No number about a fine-tuned model exists.**
+amended before the pilot (`docs/stage1.md`, Section 2a). The pilot ran on `suda-l4` on 7 December 2026: go,
+every gate held; its figures are in `docs/stage1.md`, Section 12, as the author reported them. The full run
+(24,000 dialogues, the same rules) is next.**
 
 ## Working agreements
 
