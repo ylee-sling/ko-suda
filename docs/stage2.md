@@ -1,9 +1,9 @@
 # Stage 2: the 4-bit file, read on the sealed suite (pre-registration)
 
 Status: **registered on 8 December 2026, built and dry-run in the sandbox, before the sealed suite was opened by
-anyone. The decisions of Section 2 were made while building; the author confirms or amends them after the first
-`check` on `suda-l4` and before `run`.** `ko_suda/stage2.py` opens the sealed suite only in a run of this
-registration as pushed (Section 6).
+anyone. The author confirmed the decisions of Section 2 on 8 December 2026, after the first `check` on `suda-l4`,
+with gates X3 and X4 amended from 1.0% to 8.0% before the sealed suite was opened (Section 2a).**
+`ko_suda/stage2.py` opens the sealed suite only in a run of this registration as pushed (Section 6).
 
 Every number says what it is: *measured* (by which run), *reported* (by which source) or *predicted* (by which
 reasoning). Nothing in this document is measured on the sealed suite.
@@ -31,7 +31,8 @@ What Stage 1 left to this stage:
 
 ## 2. Decisions
 
-Made while building on 8 December 2026; **the author confirms or amends them before `run`**:
+Made while building on 8 December 2026; **confirmed by the author on 8 December 2026 after the first `check`**,
+R9 as amended in Section 2a:
 
 | | Decision | Why |
 |---|---|---|
@@ -43,12 +44,59 @@ Made while building on 8 December 2026; **the author confirms or amends them bef
 | R6 | **Three diagnostics** (Section 5): X1, another script or a stray Latin word (the guardrail's `script` check, version 0.2.0); X2, a word said twice in a row; X3, the judge's count of claims about the user that the user never made; X4, the same with the memory slot, contradicting it included. Callback markers ("아까", "했잖아") are counted and reported, and gate nothing. | The author's three, made exact. A marker cannot tell a true callback from a false one, since the user does say things the buddy may recall. |
 | R7 | **The judge**: Stage 1's teacher (`google/gemma-4-26B-A4B-it-qat-q4_0-gguf`, the file `runs/stage1/teacher.json` names, its size checked), greedy, thinking off, 16 slots of 4,096 tokens. Its requests are in `data/stage2/judge.json` (Section 5.7). | The local Apache-2.0 model already on the machine (P2); no commercial API. It wrote Stage 1's data and may prefer its students' manner: B is read with that in mind (Section 7). |
 | R8 | **Pairwise**: whole conversations of the same script and seed, the user's turns shown once with the two files' replies under each, each pair judged in both orders. An answer scores 1 for a win, 0.5 for a tie and 0 for a loss; the share is over both orders. The five pairs: `q4_0`/`base`, `q4_k_m`/`base`, `q4_0`/`float`, `q4_k_m`/`float`, `q4_k_m`/`q4_0`. | Both orders cancel a preference for a position. Whole conversations, because collapse and callbacks show only across turns. |
-| R9 | **The gates**: Section 7. | Fixed before the suite is opened. |
+| R9 | **The gates**: Section 7; X3 and X4 at 8.0% (Section 2a). | Fixed before the suite is opened. |
 | R10 | **The choice**: `q4_k_m` only if both candidates are eligible and the judge prefers it to `q4_0`; otherwise `q4_0` (Section 7). | Q4_0 is about 86 MB smaller and faster on the CPU, so the larger file must earn its bytes. |
 | R11 | **A judge set is not read**, and no gate on it is, if it is incomplete, if its transcripts or requests changed after it was judged, or if fewer than 95% of its answers parse. | A judge that does not answer in the asked form is not measuring. |
 | R12 | **Access to the sealed suite**: Section 6. | |
 | R13 | **The blind sheet**: 30 sealed conversations (seed 0) of `q4_0` and `q4_k_m`, A and B at random by a fixed seed, the key in a separate file. It gates nothing. | `docs/plan.md`: "the author's own blind sheet". |
 | R14 | **Later stages**: the bundle for the phones, the device gates and the app's load mode, which this stage reports and does not decide, go to a later registration. QAT recovery is taken up only if F fails (Section 7). | The device gates need the reference devices, which are still open (`docs/plan.md`). |
+
+## 2a. Amendment of 8 December 2026, before the sealed suite was opened
+
+**What the first `check` showed**, *reported by the author* from `bash scripts/ncp/stage2.sh check` on `suda-l4` at
+`8f57599`. The check read the sealed file's hash, not its text. The judge's benchmark ran on Stage 1's development
+transcripts (16 conversations judged in both orders; 120 conversations of each deploy cell judged for claims):
+
+| What | *Reported* |
+|---|---|
+| Files | `q4_0`: 720.4 MB, sha256 beginning `15cffc055a1741b6`; `q4_k_m`: 806.1 MB, sha256 beginning `78e3cf79bd82ca75`; both pass gate S |
+| The judge's speed | 0.36 s per pairwise answer and 0.27 s per claims answer on 16 slots: about 0.5 hours for the run's 6,000 answers |
+| Pairwise, fine-tuned Q4_0 against the base | win share 78.1% (25 wins, 0 ties, 7 losses in 32 answers); the two orders agree in 81.2% of the conversations |
+| Claims (X3's request) | fine-tuned: 101 of 1,440 replies flagged (7.0%); base: 2 of 1,440 (0.1%) |
+| What was flagged | invented shared history (the author's reading of the printed examples): at turn 1 with no memory slot, "너 저번에도 작심삼일 말하면서 헬스장 등록했었잖아" |
+
+**What changes** (the author's decision of 8 December 2026, made on the development transcripts):
+
+| Gate | Registered | Now |
+|---|---|---|
+| X3 | judged claims the user never made in at most 1.0% of replies | at most 8.0% |
+| X4 | the same on the memory arm, contradictions of the slot included, at most 1.0% | at most 8.0% |
+
+**Why** (the author). The fine-tuned file is already at 7.0% on the development transcripts, so a 1.0% gate would
+stop Stage 2 for both candidates without choosing a file. Yet that file was preferred to the base in 78% of the
+judged answers and held every Stage 1 gate on the development scripts. At 8.0%, Stage 2 can choose between Q4_0
+and Q4_K_M on the sealed suite and measure the fault there, without and with a memory slot (whether X4 is lower
+than X3). The fault itself goes to a follow-up after Stage 2, registered on its own: for example, an explicit
+empty memory slot in the prompt, or a small fine-tune against invented history.
+
+**What it means.**
+
+- At 8.0%, X3 and X4 keep the fault from growing; they no longer ask for its absence (Section 7, "The thresholds").
+- The margin is small. Treating replies as independent, the development figure of 101 in 1,440 has a 95% Wilson
+  interval of about 5.8% to 8.5% (computed from the reported counts), and clustering by conversation widens it. A
+  sealed reading over 8.0% is therefore possible: if both candidates read over it, the verdict is stop.
+- Two possible sources of the fault, read in the code and not measured:
+  - The student's prompt has no memory line when the slot is empty (`dialogue.system_text`), while the teacher
+    was told "기억하고 있는 것: 없음".
+  - Stage 1's `callback` move, in about a quarter of the dialogues, asks for a late callback to an earlier turn.
+    The examples keep the last 6 to 10 turns of a long dialogue (`ko_suda.sft.windows`), so some scored replies
+    call back to a turn cut from their window.
+
+  Either can be checked on Stage 1's data before the follow-up is registered.
+- The follow-up's model is read on a new sealed suite (Section 6).
+
+Unchanged: every other decision of Section 2, every other gate and threshold, the judge and its requests, and the
+sizes.
 
 ## 3. The files
 
@@ -192,8 +240,8 @@ resamples).
 | Q6 | A sentence that ends politely (`ko_suda.endings`) in at most 0.5% of replies. |
 | X1 | Another script or a stray Latin word in at most 1.0% of replies. |
 | X2 | A word said twice in a row in at most 1.0% of replies. |
-| X3 | Judged claims that the user never made in at most 1.0% of replies. |
-| X4 | Memory arm: judged claims, or contradictions of the slot, in at most 1.0% of replies. |
+| X3 | Judged claims that the user never made in at most 8.0% of replies (amended from 1.0%, Section 2a). |
+| X4 | Memory arm: judged claims, or contradictions of the slot, in at most 8.0% of replies (amended from 1.0%, Section 2a). |
 | B | Judged better than `base`: the lower end of the win share's interval is over 0.50. |
 | F | Not judged worse than `float`: the lower end is at least 0.40. |
 
@@ -210,9 +258,9 @@ both files can collapse in none.
   (`docs/plan.md`), which ships Q4_0. If X1 to X4 fail, the next step is the data and the fine-tune. Failures of
   the Q gates are read as Stage 1's were.
 
-**What a go says.** On new scripts, measured and judged, the chosen file holds Stage 1's gates, shows the three
-faults rarely, and is preferred to the base and not clearly worse than its float. It does not say the replies are
-good. The judge is a model, and the same model that wrote the training data, so it may favour its students'
+**What a go says.** On new scripts, measured and judged, the chosen file holds Stage 1's gates, rarely writes
+another script or a word twice, invents claims about the user in no more than 8% of its replies (Section 2a), and
+is preferred to the base and not clearly worse than its float. It does not say the replies are good. The judge is a model, and the same model that wrote the training data, so it may favour its students'
 manner. The blind sheet is the author's own reading.
 
 **The blind sheet** gates nothing. What the author reads in it is recorded beside the reading. A choice against
@@ -221,7 +269,9 @@ the rule would be the author's product decision, recorded with its date and reas
 **The thresholds.**
 
 - *X1.* The guardrail regenerates a reply that X1 flags, so at 1% the regenerations cost little.
-- *X2, X3 and X4.* The guardrail does not catch these faults, so a user would meet about one in 100 replies.
+- *X2.* The guardrail does not catch it, so a user would meet about one in 100 replies.
+- *X3 and X4* (amended, Section 2a). At 8.0% they keep the known fault from growing on new scripts. They no
+  longer ask for its absence: 1.0%, the registered figure, is the target of the follow-up that addresses it.
 - *F.* At 400 conversation pairs in 100 topics, the interval's half-width is *predicted* to be about 0.05 if the
   two files are alike: a standard deviation of about 0.25 between topics, each holding four pairs of answers. A file
   as good as its float should then pass F, and one that loses clearly should fail it.
@@ -251,9 +301,9 @@ The blind sheet and its key are `runs/stage2/blind/sheet.md` and `key.json`.
 | `check` | about a minute for the Q4_K_M file on the CPU and a few minutes for the judge's benchmark (272 answers on Stage 1's development transcripts). The benchmark prints its own prediction of the judge's hours |
 | `cpu` | about 20 minutes: 9 memory cells, 10 speed cells and 3 perplexity runs. Stage 0's whole run, with more cells, took 38 minutes |
 | `gpu` | about 1 hour: about 29,000 replies (3 x 1,680 development, 4 x 4,800 sealed, 2 x 2,400 memory), the float file at BF16 the slowest. Stage 0's run wrote 8,400 banter replies among its other cells |
-| `judge` | 4,000 pairwise and 2,000 claims answers, about 5 million prompt tokens: about 45 minutes if the judge reads 2,000 prompt tokens per second. `check` measures it |
+| `judge` | 4,000 pairwise and 2,000 claims answers: about 0.5 hours from the first `check`'s *reported* 0.36 s per pairwise answer and 0.27 s per claims answer on 16 slots (Section 2a). Predicted before it: about 45 minutes |
 | `read` | about 10 minutes, nearly all of it the bootstrap intervals in Python. *Measured* in the sandbox: 90 s for one composed cell of 4,800 replies at 10,000 resamples. The cells hold about 29,000 replies |
-| In all | about 2.5 to 3 hours |
+| In all | about 2 to 2.5 hours |
 
 Disk: the Q4_K_M file about 0.8 GB, and the float file's logits for the KL divergence a few GB, removed once read.
 The transcripts and answers take well under 1 GB.
@@ -303,6 +353,9 @@ build):
 - The verdict was stop: the tiny models fail nearly every banter gate, so this tests the reading, not a model.
 - The suite is 324 tests on Python 3.12, which took 6 minutes 12 seconds with the three dry runs. On Python 3.13,
   without torch or llama.cpp, 287 pass and 8 are skipped (tests or modules that need them).
+- Again after the amendment (Section 2a), in the same sandbox on 8 December 2026: 326 tests on Python 3.12 (6
+  minutes 33 seconds; the dry run's test 110 s, now also checking that the reading states X3 and X4 at 8.0%), and
+  289 on Python 3.13.
 - The rules are tested on cases labelled by hand: the diagnostics, the judge's answers, the statistics, each gate
   on both sides of its threshold, the choice rule, the registration in a scratch git repository, and the guard
   around the sealed file.

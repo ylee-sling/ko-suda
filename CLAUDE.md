@@ -11,8 +11,9 @@ registered, built and dry-run in the sandbox; the author confirmed T10 to T20 on
 amended before the pilot (`docs/stage1.md`, Section 2a). The pilot (7 December 2026) and the full run (24,000
 dialogues, 8 December 2026) ran on `suda-l4`: go, every gate held; their figures are in `docs/stage1.md`, Section 12,
 as the author reported them. Stage 2 (`docs/stage2.md`: Q4_0 against Q4_K_M, the sealed suite, three diagnostics,
-a local judge) is registered, built and dry-run in the sandbox on 8 December 2026, with the guardrail at 0.2.0; its
-decisions R1 to R14 wait for the author's confirmation after its first `check`, and it has not run.**
+a local judge) is registered, built and dry-run in the sandbox on 8 December 2026, with the guardrail at 0.2.0; the
+author confirmed R1 to R14 after its first `check` on `suda-l4` (8 December 2026), with gates X3 and X4 amended from
+1.0% to 8.0% before the sealed suite was opened (`docs/stage2.md`, Section 2a). It has not run.**
 
 ## Working agreements
 

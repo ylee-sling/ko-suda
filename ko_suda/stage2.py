@@ -80,11 +80,12 @@ PAIRS = (("q4_0", "base"), ("q4_k_m", "base"), ("q4_0", "float"), ("q4_k_m", "fl
 PARTS = ("models", "bench", "cpu", "gpu", "judge", "read")
 BASE_VARIANT = "qat-q4_0"
 # The registered gates (docs/stage2.md, Section 7). Rates are read on their point estimates; B and F on the lower
-# end of their 95% interval.
+# end of their 95% interval. X3 and X4 (claims_max, memory_max): the author's amendment of 8 December 2026, after
+# the first check and before the sealed suite was opened (Section 2a; registered at 0.01).
 GATES: dict[str, Any] = {
     "size_max": SIZE_CAP, "rss_max": RSS_CAP, "tok_s_min": 15.0,
     "drift_max": 0.005, "markdown_max": 0.002, "short_ok_min": 0.95, "mean_chars": [19.0, 49.0], "polite_max": 0.005,
-    "script_max": 0.01, "stutter_max": 0.01, "claims_max": 0.01, "memory_max": 0.01,
+    "script_max": 0.01, "stutter_max": 0.01, "claims_max": 0.08, "memory_max": 0.08,
     "base_low_above": 0.5, "float_low_min": 0.4, "prefer_low_above": 0.5, "parsed_min": 0.95,
 }
 SEALED_SHA256 = "a45eed0890aa5b103162965d233765ff674c3ede2603ae9a54e284d0bd820ce9"   # docs/stage1.md, Section 3
@@ -1077,25 +1078,32 @@ def render(result: Mapping[str, Any]) -> str:
                   ""]
     lines += [f"Read {result['read']}. **Verdict: {g['verdict']}. Choice: {choice}.**", "",
               "| Gate | Rule | " + " | ".join(f"`{n}`" for n in CANDIDATES) + " |", "|---|---|---|---|"]
+    def share(key: str) -> str:
+        return f"{100 * GATES[key]:.1f}%"
+
+    low, high = GATES["mean_chars"]
     rules = (("S", f"file at most {GATES['size_max']:,} bytes"),
              ("M", f"peak memory at most {GATES['rss_max']:,} bytes in a load mode"),
              ("P", f"at least {GATES['tok_s_min']:g} tok/s on the CPU in a mode where M holds"),
-             ("Q1", "language drift (Stage 0's measure) under 0.5%"), ("Q2", "markdown at most 0.2%"),
-             ("Q3", "1 to 3 sentences, short, ended by itself: over 95%"),
+             ("Q1", f"language drift (Stage 0's measure) under {share('drift_max')}"),
+             ("Q2", f"markdown at most {share('markdown_max')}"),
+             ("Q3", f"1 to 3 sentences, short, ended by itself: over {100 * GATES['short_ok_min']:.0f}%"),
              ("Q4", "collapsed by the last turn: fewer than the base, or none"),
-             ("Q5", "mean reply 19 to 49 non-space characters"), ("Q6", "a sentence ends politely: at most 0.5%"),
-             ("X1", "another script or a stray Latin word (guard 0.2.0 `script`): at most 1.0%"),
-             ("X2", "a word said twice in a row: at most 1.0%"),
-             ("X3", "judged claims about the user that the user never made: at most 1.0% of replies"),
-             ("X4", "the same with a memory slot, or against it: at most 1.0% of replies"),
-             ("B", "judged better than `base`: lower bound over 0.50"),
-             ("F", "not judged worse than `float`: lower bound at least 0.40"))
+             ("Q5", f"mean reply {low:g} to {high:g} non-space characters"),
+             ("Q6", f"a sentence ends politely: at most {share('polite_max')}"),
+             ("X1", f"another script or a stray Latin word (guard 0.2.0 `script`): at most {share('script_max')}"),
+             ("X2", f"a word said twice in a row: at most {share('stutter_max')}"),
+             ("X3", f"judged claims about the user that the user never made: at most {share('claims_max')} of "
+                    "replies"),
+             ("X4", f"the same with a memory slot, or against it: at most {share('memory_max')} of replies"),
+             ("B", f"judged better than `base`: lower bound over {GATES['base_low_above']:.2f}"),
+             ("F", f"not judged worse than `float`: lower bound at least {GATES['float_low_min']:.2f}"))
     for key, rule in rules:
         lines.append(f"| {key} | {rule} | " + " | ".join(_mark(g[n][key]) for n in CANDIDATES) + " |")
     lines.append("| | **status** | " + " | ".join(g[n]["status"] for n in CANDIDATES) + " |")
     h2h = result["pairs"].get("q4_k_m-q4_0") or {}
     lines += ["", f"Choice rule: `q4_k_m` only if both are eligible and it is judged better than `q4_0` (lower bound "
-              f"over 0.50; here {_pct(h2h.get('share'))}"
+              f"over {GATES['prefer_low_above']:.2f}; here {_pct(h2h.get('share'))}"
               + ("" if h2h.get("read") else ", not read") + "); otherwise `q4_0`.", ""]
     arms = result["arms"]
     if arms:
