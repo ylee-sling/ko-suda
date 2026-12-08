@@ -3,12 +3,14 @@
 Status: **registered on 6 December 2026, built and dry-run in the sandbox. The author confirmed T1 to T7 on 6
 December 2026 and T10 to T20 on 7 December 2026, after the first `check` on `suda-l4`, with the length band, the
 register rule, gates G5 and G6 and the teacher's request amended before the pilot (Section 2a). The pilot ran on
-`suda-l4` on 7 December 2026: go, every gate held (Section 12), its `train` restarted once after a Hub-kernel
-fetch (Section 13). The full run is next, under the same rules.** The pilot has run, so this document is frozen: a
-later change is a deviation recorded in Section 13.
+`suda-l4` on 7 December 2026: go, every gate held, its `train` restarted once after a Hub-kernel fetch (Section
+13). The full run (24,000 dialogues, the same rules) finished on 8 December 2026: go, every gate held (Section 12).
+Its merged checkpoint goes to Stage 2 (`docs/stage2.md`).** This document is frozen: a later change is a deviation
+recorded in Section 13.
 
 Every number says what it is: *measured* (by which run), *reported* (by which source) or *predicted* (by which
-reasoning). Nothing about a fine-tuned model is measured yet.
+reasoning). The fine-tuned models were measured on `suda-l4` by the pilot and the full run; their figures here are
+*reported by the author* from those runs (Section 12).
 
 ## 1. Where Stage 1 starts: Stage 0's reading
 
@@ -283,9 +285,40 @@ Stage 2's registration, written before its reading; Stage 1's rules stay as regi
 Against the predictions (Section 10): the first `check`'s 49.6 hours under the registered filters became 4.32
 hours of writing under Section 2a's; the fine-tune took 65.3 minutes against a predicted 20 to 40.
 
-### Full run
+### Full run (8 December 2026): go
 
-Pending: every cell is `--` until it runs.
+*Reported by the author* from `PHASE=full bash scripts/ncp/stage1.sh show` on `suda-l4` (the job exited 0). The
+reading itself, `runs/stage1/full/stage1.md`, has not been pasted here.
+
+| What | *Reported* |
+|---|---|
+| Data | 31,232 raw dialogues; 24,018 passed every rule (76.9%); the first 24,000 used; 17.57 hours of writing; 10,958,289 generated tokens |
+| Fine-tune | 37,061 examples, 6,949 steps (3.0 epochs) in 261.7 minutes; held-out NLL 3.994 to 1.423 |
+| File | `ko-suda-s1-full-Q4_0.gguf`, 720,425,632 bytes, sha256 beginning `15cffc055a1741b6`; Q4_0 block check 1.0; probe perplexity 35.67 (float) and 39.80 (Q4_0); KL divergence 0.2820 |
+| Gates | D, E and G1 to G6 all held: **go** |
+
+Banter under the deploy sampler, the base against the fine-tuned Q4_0 file, *reported*; the raw sampler's figure
+where the author gave it:
+
+| Measure | Base | Fine-tuned | Gate |
+|---|---|---|---|
+| Language drift | 5.0% (raw 5.4%) | 0.1% (raw 0.4%) | G1: under 0.5% |
+| Markdown | 1.0% | 0.0% | G2: at most 0.2% |
+| 1 to 3 sentences, short, ended by itself | 93.1% (raw 93.3%) | 99.9% (raw 100.0%) | G3: over 95% |
+| Collapsed by the last turn | 6.7% (raw 5.0%) | 0.0% (raw 0.0%) | G4: lower than the base |
+| A sentence ends politely, in banmal | 1.5% (raw 1.2%) | 0.1% (raw 0.0%) | G6: at most 0.5% |
+| Mean reply length, non-space characters | 17.8 (raw 17.6) | 23.1 (raw 21.9) | G5: 19 to 49 |
+| Near duplicate, same opener, echo | | 0.0%, 0.1%, 0.0% | reported |
+
+The base's figures, run again in the same cells, differ again from the pilot's (drift 4.9%, collapse 5.0%, mean
+16.8); why is not read here. The author's reading of the same two transcripts as the pilot's (`dev-000-food-lunch`,
+seeds 0 and 1), *reported* and not measured: the stray scripts, the words said twice and the callbacks to things
+never said that he saw in the pilot do not appear. Two conversations do not give a rate: Stage 2 measures the three
+(`docs/stage2.md`).
+
+Against the predictions made from the pilot (Section 10): 17.57 hours of writing in all against 16.9; 76.9% of the
+raw dialogues kept against the pilot's 79.9%, so 31,232 raw against about 30,000; 37,061 examples, 6,949 steps and
+261.7 minutes against about 36,800, 6,900 and 4.4 hours.
 
 ## 13. Deviations
 
