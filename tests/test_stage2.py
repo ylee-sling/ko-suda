@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import dataclasses
 import json
 import os
 import random
@@ -335,7 +336,8 @@ def test_stage_1_1s_design() -> None:
     assert dict(d.sources) == {"base": ("stage0", "qat-q4_0"), "v10": ("reference", "q4_0"),
                                "float": ("candidate", "float"), "v11": ("candidate", "q4_0")}
     assert d.pairs == (("v11", "base"), ("v11", "float"), ("v11", "v10")) and d.memory == ("v10", "v11")
-    assert d.dev == ("base", "v10", "v11") and d.dev_claims == ("v10", "v11") and d.empty_slot == {"float", "v11"}
+    assert d.dev == ("base", "v10", "v11") and d.dev_claims == ("v10", "v11")
+    assert d.empty_slot == frozenset()                         # D1 withdrawn after the diagnostic (Section 2a)
     assert {k: v for k, v in d.gates.items() if GATES.get(k) != v} == {
         "claims_max": 0.01, "memory_max": 0.01, "reference_low_min": 0.4}
     assert d.judged["R"] == ("v10", "at_least", "reference_low_min") and d.head_to_head is None
@@ -411,10 +413,14 @@ def test_each_file_reads_its_own_prompt() -> None:
     scripts = [{"id": "s1", "index": 1, "turns": []}, {"id": "s2", "index": 2, "turns": [], "topic": "t"}]
     written = dialogue.system_text(persona, (), empty_slot=True)
     assert written == persona + "\n\n사용자에 대해 기억하고 있는 것: 없음" and facts_of(written) == []
+    # the mechanism, on a design that writes the slot out for two files
+    design = dataclasses.replace(STAGE1_1, empty_slot=frozenset({"float", "v11"}))
     for name in ("v11", "float"):
-        assert stage2.own_prompt(scripts, name, persona, STAGE1_1) == [{**s, "system": written} for s in scripts]
+        assert stage2.own_prompt(scripts, name, persona, design) == [{**s, "system": written} for s in scripts]
     for name in ("base", "v10"):
-        assert stage2.own_prompt(scripts, name, persona, STAGE1_1) == scripts
+        assert stage2.own_prompt(scripts, name, persona, design) == scripts
+    # as registered after the amendment, and Stage 2's: every file reads Stage 0's persona
+    assert all(stage2.own_prompt(scripts, name, persona, STAGE1_1) == scripts for name in STAGE1_1.arms)
     assert all(stage2.own_prompt(scripts, name, persona, STAGE2) == scripts for name in ARMS)
     # a slot that holds facts is the same text whichever file reads it
     assert stage2.with_memory(scripts[0], persona)["system"] == dialogue.system_text(

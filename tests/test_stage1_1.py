@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def test_dry_run_end_to_end(llama_backend: Path) -> None:
     """Every part on stand-ins through the machine's script: the diagnostic read and its rules applied, the patch
-    built from the full run's data as whole dialogues with the empty slot written out, every cell and judge set of
+    built from the full run's data as whole dialogues with Stage 0's persona, every cell and judge set of
     the reading on v2 done, every gate of v11 read, each file with its own prompt, v2 never opened, the blind sheet
     blind, and everything shown."""
     pytest.importorskip("torch")
@@ -46,13 +46,13 @@ def test_dry_run_end_to_end(llama_backend: Path) -> None:
         assert chosen["filter"]["taken"] is diag["rules"]["filter"]
         assert chosen["kept"] == len(source) - chosen["filter"]["left_out"] - chosen["filter"]["sealed_v2"]["left_out"]
         built = json.loads((root1 / "patch" / "sft" / "sft.json").read_text())
-        assert (built["policy"], built["empty_slot"]) == ("whole", True)
+        assert (built["policy"], built["empty_slot"]) == ("whole", False)        # D1 withdrawn (Section 2a)
         assert built["engine_parity"]["identical"] == built["engine_parity"]["examples"] > 0
         assert built["train"]["examples"] == built["train"]["dialogues"]          # one example per dialogue
         evaluated = json.loads((root1 / "patch" / "eval.json").read_text())
         persona = json.loads((ROOT / "data" / "probes" / "persona.json").read_text(encoding="utf-8"))["banmal"]
-        empty = dialogue.system_text(persona, (), empty_slot=True)
-        assert evaluated["systems"] == {"base": persona, "sft": empty}
+        assert dialogue.system_text(persona, ()) == persona
+        assert evaluated["systems"] == {"base": persona, "sft": persona}
         patch = json.loads((root1 / "patch" / "stage1.json").read_text())
         assert set(patch["cells"].values()) == {"done"} and patch["gates"]["verdict"] in ("go", "stop")
 
@@ -67,7 +67,7 @@ def test_dry_run_end_to_end(llama_backend: Path) -> None:
         assert result["arms"]["v10"]["sha256"] == pilot["q4_0"]["sha256"]
         assert result["arms"]["v11"]["sha256"] == patched["q4_0"]["sha256"]
         assert result["arms"]["float"]["sha256"] == patched["float"]["sha256"]
-        for name, system in (("base", None), ("v10", None), ("float", empty), ("v11", empty)):
+        for name, system in (("base", None), ("v10", None), ("float", None), ("v11", None)):
             rows = read_jsonl(root11 / "cells" / "sealed" / name / "conversations.jsonl")
             assert len(rows) == 16 and all(c["id"].startswith("stand-in-dev-") for c in rows)
             assert all(c.get("system") == system for c in rows), name

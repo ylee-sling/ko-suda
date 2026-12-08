@@ -5,7 +5,7 @@ stage1.py -- ko-suda's Stage 1 (``docs/stage1.md``): synthetic banter from a loc
 fine-tune of Gemma 3 1B's QAT checkpoint on it; the Q4_0 file of the result; and Stage 0's banter measures on that
 file against the file Stage 0 chose. A **pilot** is read by registered gates before the **full** run may start.
 Stage 1.1's **patch** (``docs/stage1_1.md``) is a third phase that writes no dialogue (``DATA_FROM``): it trains on
-the full run's kept dialogues, whole, with the empty memory slot written out (``Sizes.of``).
+the full run's kept dialogues, whole (``Sizes.of``).
 
     python -m ko_suda.stage1 preflight --root ROOT --stage0 RUN0 --backend B.json --assets ASSETS
     python -m ko_suda.stage1 PART --root ROOT --phase pilot|full|patch --stage0 RUN0 --backend B.json --assets ASSETS
@@ -107,8 +107,10 @@ class Sizes:
     @staticmethod
     def of(phase: str, dry: bool) -> Sizes:
         # Stage 1.1's patch (docs/stage1_1.md, D2 and D3, the author's decisions of 8 December 2026): whole
-        # dialogues, the empty slot written out, 10 dialogues a batch; the rest is the full run's
-        patch = {"batch_size": 10, "policy": "whole", "empty_slot": True} if phase == "patch" else {}
+        # dialogues, 10 dialogues a batch; the rest is the full run's. Amended after the diagnostic, before the
+        # patch trained (Section 2a, 8 December 2026): D1 is withdrawn (the empty slot is not written out: Stage
+        # 0's persona alone, as Stage 1 trained), and gate D's minimum is 17,500 dialogues
+        patch = {"batch_size": 10, "policy": "whole"} if phase == "patch" else {}
         if dry:
             return Sizes(**{**asdict(Sizes(keep_target=24 if phase == "pilot" else 40,
                                            keep_minimum=12 if phase == "pilot" else 30, raw_cap=96, gen_hours=1.0,
@@ -117,7 +119,8 @@ class Sizes:
                                            parity=4, heldout_per_mille=250, resamples=200)),
                             **patch, **({"batch_size": 5} if patch else {})})
         if phase in ("full", "patch"):
-            return Sizes(keep_target=24_000, keep_minimum=20_000, raw_cap=120_000, gen_hours=36.0, **patch)
+            return Sizes(keep_target=24_000, keep_minimum=17_500 if patch else 20_000, raw_cap=120_000,
+                         gen_hours=36.0, **patch)
         return Sizes()
 
 

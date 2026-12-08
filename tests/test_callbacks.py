@@ -157,7 +157,7 @@ def test_what_the_filter_would_leave_by_hand() -> None:
     whole = {0: {"flags": [3]}, 1: {"flags": []}, 2: {"flags": None}, 10: {"flags": []}, 11: {"flags": []}}
     found = callbacks.filter_left(kept, [0, 1, 2, 10, 11], whole, dry=False)
     # none/other: 1 of the 2 parsed flagged, so half of its 10 leave; memory/other: none of 2, so its 4 stay
-    assert found == {"predicted": 9, "of": 14, "minimum": 20_000, "by_stratum": {
+    assert found == {"predicted": 9, "of": 14, "minimum": 17_500, "by_stratum": {
         "memory/other": {"dialogues": 4, "flagged_share": 0.0}, "none/other": {"dialogues": 10, "flagged_share": 0.5}}}
 
 

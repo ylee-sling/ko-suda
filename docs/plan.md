@@ -79,11 +79,12 @@ the bundle and the device gates are a later registration, once the reference dev
 ### Stage 1.1: replies that invent what the user said
 
 Registered on 8 December 2026 in `docs/stage1_1.md`, after Stage 2's reading: Stage 1's model claims things the
-user never said in 7.4% of its sealed replies (the float file as the Q4_0 file). The patch writes the empty memory
-slot out ("사용자에 대해 기억하고 있는 것: 없음") in training, evaluation and the app's prompt, trains whole
+user never said in 7.4% of its sealed replies (the float file as the Q4_0 file). The patch trains whole
 dialogues instead of Stage 1's windows (the app keeps whole turns up to its token budget), with a batch of 10 and
 the full run's 24,000 dialogues (no regeneration). A diagnostic runs first and decides, by a registered rule, a
-filter of the teacher's own unfounded claims. A fresh sealed suite v2 reads the patch's Q4_0 file against the base,
+filter of the teacher's own unfounded claims. It ran on 8 December 2026 and took the filter; gate D for the
+patch became 17,500 dialogues, and the plan to write the empty memory slot out was withdrawn (`docs/stage1_1.md`,
+Section 2a). A fresh sealed suite v2 reads the patch's Q4_0 file against the base,
 its float file and v1.0, with X3 and X4 at 1.0%; `q4_k_m` is not read again.
 
 | Stage | L4 time | Disk |

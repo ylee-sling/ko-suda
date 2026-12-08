@@ -16,11 +16,11 @@ author confirmed R1 to R14 after its first `check` on `suda-l4` (8 December 2026
 1.0% to 8.0% before the sealed suite was opened (`docs/stage2.md`, Section 2a). It ran on `suda-l4` on 8 December
 2026: go, every gate held for both candidates, and the choice is `q4_0`; the sealed suite was opened once (at
 `c5af97b`) and is spent. Its figures are in `docs/stage2.md`, Section 12, as the author reported them; X3 is 7.4% in
-the float file as in `q4_0`. Stage 1.1 (`docs/stage1_1.md`: the patch for those claims; the empty memory slot
-written out, whole dialogues, batch 10, the full run's data with no regeneration; a diagnostic first; the sealed
+the float file as in `q4_0`. Stage 1.1 (`docs/stage1_1.md`: the patch for those claims; whole dialogues, batch 10, the full run's data with no regeneration; a diagnostic first; the sealed
 suite v2; `v11` against `base`, its float file and `v10` with X3 and X4 at 1.0%) is registered, built and dry-run
-in the sandbox on 8 December 2026, after the author's decisions D1 to D6 of that day; nothing of it has run on
-`suda-l4`.**
+in the sandbox on 8 December 2026, after the author's decisions D1 to D6 of that day. Its diagnostic ran on
+`suda-l4` that day and took the filter; before the patch trained, gate D was amended to 17,500 dialogues and D1
+withdrawn (`docs/stage1_1.md`, Section 2a): the patch trains with Stage 0's persona, as Stage 1 did.**
 
 ## Working agreements
 

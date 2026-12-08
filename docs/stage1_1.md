@@ -1,9 +1,11 @@
 # Stage 1.1: replies that invent what the user said
 
 Status: **registered on 8 December 2026, after Stage 2's reading (`docs/stage2.md`, Section 12) and the author's
-decisions D1 to D6 and the scope (Section 9), all of 8 December 2026. Nothing below has run.** The diagnostic
-(Section 4) runs first; the author reads its output before the patch trains. The sealed suite v2 (Section 5) is
-frozen here and opened only by the run of this registration, pushed.
+decisions D1 to D6 and the scope (Section 9), all of 8 December 2026. The diagnostic ran on `suda-l4` the same day;
+its reading (Section 2a, as the author reported it) took the filter, and two amendments followed before the patch
+trained: gate D's minimum is 17,500 dialogues, and D1 is withdrawn (the empty slot is not written out). Nothing
+else has run.** The sealed suite v2 (Section 5) is frozen here and opened only by the run of this registration,
+pushed.
 
 Every number says what it is: *measured* (by which run), *reported* (by which source) or *predicted* (by which
 reasoning).
@@ -69,9 +71,54 @@ The teacher may itself have written history that the dialogue does not hold: in 
 "없음", or a callback to something never said. Training on whole dialogues keeps such replies. The diagnostic
 measures them (r_whole), and the filter (Section 3.4) removes them if they are frequent.
 
+## 2a. The diagnostic's reading and the amendments (8 December 2026)
+
+`bash scripts/ncp/stage1_1.sh diag` on `suda-l4`, read at 2026-12-08T14:19:23Z, about 10 minutes (*reported by the
+author*; the reading rules are Section 4's):
+
+| | Reading |
+|---|---|
+| Whole dialogues (the teacher's own claims), 600 sampled | **3.8%** [3.2, 4.4] of replies (204 of 5,387); `memory/callback` 2.8%, `memory/other` 1.7%, **`none/callback` 8.2%**, `none/other` 2.5% |
+| Stage 1's second windows (346 dialogues) | 52 of 888 scored replies flagged in the window, 29 of the same in the whole dialogue; 27 in the window only, 4 in the whole only; **excess +2.6 points** [1.3, 3.9] |
+| Prompt probe (v1.0 with the empty slot written out) | **9.6%** [8.1, 11.0] of replies, against 7.0% for the same file with Stage 0's persona (Stage 2's `check`, *reported*) |
+| The filter's cost (*predicted* from the sample) | about **18,884** of the 24,000 kept dialogues left, under gate D's 20,000 |
+| v2 against the kept dialogues | 2 of v2's 543 hashed lines, in 2 kept dialogues: left out of the patch's data |
+
+By the registered rules, **the windows are confirmed as a source** (excess at least 2.0 points) and **the filter is
+taken** (r_whole at least 1.0%). Both sources are real: the teacher writes unfounded claims in about 4% of its
+replies, most where a callback is asked for and nothing is remembered, and Stage 1's windows added about 2.6 points
+on the replies they cut.
+
+Two amendments followed, before the patch trained, by the author on 8 December 2026:
+
+- **Gate D: at least 17,500 dialogues for the patch** (was the full run's 20,000; the author's decision). The filter
+  would leave too few for 20,000, and writing about 2,000 more dialogues is not worth its hours: the pilot's 6,000
+  passed every gate. The full run's minimum is unchanged. The batch stays 10 dialogues: at about 18,880
+  dialogues, 3 epochs are about 5,500 steps (*predicted*), against about 6,990 planned, with the same scored
+  replies per update.
+- **D1 is withdrawn** (the author asked for the safest call; this is it, recorded as the author's amendment). The
+  patch trains, is read and ships with Stage 0's persona alone when nothing is remembered, as Stage 1 did; a slot
+  that holds facts is unchanged. The reasons:
+  - the one measurement of the line is against it: written into v1.0's prompt, the memory header raised its claims
+    from 7.0% to 9.6% (the probe). The header reads as a cue to call back, and only training could undo that;
+  - the two sources the diagnostic confirmed are both removed without it: the windows by whole dialogues, the
+    teacher's own claims by the filter;
+  - without it the patch changes the data only, so v1.1's reading speaks to the windows and the filter, unconfounded
+    by a new prompt (Section 10), and the app's prompt for an empty memory is the one v1.0 shipped with;
+  - what it gives up: the explicit cue the teacher had. Whether "없음" helps once trained is not measured here; the
+    mechanism stays in the code (`dialogue.system_text(..., empty_slot=True)`, `Design.empty_slot`) for a later
+    registration.
+
+A side effect, *predicted*: the filter leaves out the `none/callback` stratum's dialogues about three times as
+often as the others, so v1.1 sees fewer callbacks within a conversation. Stage 2's measures would show it only as
+a change in the judge's preference; R reads that.
+
 ## 3. The patch
 
-### 3.1 The prompt: an empty slot written out (D1)
+### 3.1 The prompt: an empty slot written out (D1, withdrawn: Section 2a)
+
+*Withdrawn before the patch trained.* What follows is the registered design, kept for the record: the patch
+trains with Stage 0's persona alone, as Stage 1 did.
 
 `dialogue.system_text(persona, (), empty_slot=True)` gives the persona, a blank line and the single line
 "사용자에 대해 기억하고 있는 것: 없음" (`MEMORY_HEADER` and the teacher's word, `EMPTY_SLOT`). It is the patch's
@@ -114,10 +161,12 @@ The student (Gemma 3 1B QAT), LoRA rank and alpha, learning rate, schedule, 3 ep
 
 - a Stage 1 example held about 5.7 scored replies (9.61 / 1.675), a whole dialogue 9.6, so 10 dialogues hold
   about as many as 16 windows did;
-- 3 epochs of about 23,300 dialogues is about 6,990 steps, against Stage 1's 6,949;
+- 3 epochs of about 23,300 dialogues is about 6,990 steps, against Stage 1's 6,949 (with the filter taken, about
+  18,880 dialogues and about 5,500 steps: Section 2a);
 - so the number of updates and the scored tokens per update stay as they were, and only the contexts differ.
 
-*Predicted* time: 3.0 to 3.5 hours, from Stage 1's measured 261.7 minutes scaled by 0.70 to 0.75 of its tokens;
+*Predicted* time: 3.0 to 3.5 hours (about 2.4 to 2.8 with the filter's data), from Stage 1's measured 261.7 minutes
+scaled by 0.70 to 0.75 of its tokens;
 padding may add to it. The run measures it.
 
 ### 3.4 Data
@@ -132,7 +181,8 @@ dialogues (`runs/stage1/full/data/kept.jsonl`), less:
    about 1.8 hours of the L4 (0.27 s per answer, *reported* by Stage 2's `check`). An answer that does not parse
    leaves its dialogue in.
 
-Gate D (at least 20,000 dialogues, the full run's) still applies, and is read before training: under it the phase
+Gate D (at least 17,500 dialogues, amended from the full run's 20,000: Section 2a) applies, and is read before
+training: under it the phase
 stops and does not train (`stage1.py`, `_gen_from`).
 
 ## 4. The diagnostic, before training
@@ -200,7 +250,7 @@ not rule out Section 2.2. The author reads the diagnostic's output, and confirms
 
 `runs/stage1/patch/stage1.md`: Stage 1's gates (`docs/stage1.md`, Section 8) on the patch phase. D on its data, E
 on its export, and G1 to G6 on its Q4_0 file read on Stage 0's development scripts with the prompt it was trained
-with (the empty slot written out); the base keeps Stage 0's persona. **The reading on v2 starts only from this
+with (Stage 0's persona, as the base: D1 withdrawn, Section 2a). **The reading on v2 starts only from this
 reading's go.**
 
 ### 6.2 The sealed suite v2 (D6, and the scope of 8 December 2026)
@@ -212,8 +262,8 @@ is not read (the author's scope decision): the format was chosen at Stage 2.
 |---|---|---|
 | `base` | Stage 0's `qat-q4_0` file | Stage 0's persona |
 | `v10` | Stage 1's full run at Q4_0: v1.0, the file Stage 2 chose (hash checked against Stage 1's export) | Stage 0's persona |
-| `float` | the patch's float file: the reference for F, not a candidate | the empty slot written out |
-| `v11` | the patch's Q4_0 file: v1.1, the one candidate | the empty slot written out |
+| `float` | the patch's float file: the reference for F, not a candidate | Stage 0's persona (D1 withdrawn) |
+| `v11` | the patch's Q4_0 file: v1.1, the one candidate | Stage 0's persona (D1 withdrawn) |
 
 - **Memory and speed** (S, M, P): `v11` in llama.cpp's three load modes on the CPU build, and its KL divergence
   from the float file.
@@ -236,8 +286,8 @@ is not read (the author's scope decision): the format was chosen at Stage 2.
 | F | not judged worse than `float`: lower bound at least 0.40 |
 | R | not judged worse than `v10`: lower bound at least 0.40 |
 
-**Verdict**: go if every gate of `v11` holds, and the app's file becomes `v11` with the empty slot written out in
-its prompt and whole turns kept up to its token budget; stop if one fails, and the app keeps v1.0; not read while
+**Verdict**: go if every gate of `v11` holds, and the app's file becomes `v11`, with v1.0's prompt and whole turns
+kept up to its token budget; stop if one fails, and the app keeps v1.0; not read while
 one is not read.
 
 **What a go says**: v1.1 makes the unfounded claims at most a seventh as often as v1.0 did on v1 (7.4%), on scripts
@@ -250,7 +300,7 @@ does not say which of the patch's changes did it (Section 10).
 |---|---|
 | `ko_suda/dialogue.py` | `EMPTY_SLOT`; `system_text(..., empty_slot=False)` |
 | `ko_suda/sft.py` | `windows(..., policy="windows")` with `"whole"`; `build(..., policy, empty_slot)`, recorded in `sft.json` |
-| `ko_suda/stage1.py` | the phase `patch` (`PHASES`, `DATA_FROM`): its data from `full` through `callbacks.patch_kept`, gate D before training, whole dialogues, the empty slot, batch 10; each file evaluated with its own prompt; the report of a phase that writes no dialogue |
+| `ko_suda/stage1.py` | the phase `patch` (`PHASES`, `DATA_FROM`): its data from `full` through `callbacks.patch_kept`, gate D (17,500) before training, whole dialogues, batch 10, the empty slot available but not used (Section 2a); each file evaluated with its own prompt; the report of a phase that writes no dialogue |
 | `ko_suda/callbacks.py` (new) | the diagnostic, the filter and the patch's data |
 | `scripts/make_banter_sealed.py`, `data/sealed_v2/` | suites v1 and v2; v2's bank, suite and leak index |
 | `ko_suda/filters.py` | `LeakIndex.default` reads every suite's leak index |
@@ -273,7 +323,7 @@ constant it replaced, and the test that only Stage 2's runner names the suite lo
 | Build (CPU) and training | 3.0 to 3.5 hours |
 | Export and Stage 1's development cells | about 30 minutes |
 | The reading on v2 | about 2 hours (Stage 2's run with one file's memory and speed measured instead of three, and three pairs instead of five) |
-| In all | about 6 hours; about 8 with the filter |
+| In all | about 6 hours; about 8 with the filter (taken: about 7.5, Section 2a) |
 
 Disk: about 5 GB more under `runs/stage1/patch` (as Stage 1's full run, without its rollouts) and little under `runs/stage1_1`.
 
@@ -281,13 +331,14 @@ Disk: about 5 GB more under `runs/stage1/patch` (as Stage 1's full run, without 
 
 | | Decision |
 |---|---|
-| D1 | The app's prompt writes the empty slot out: "사용자에 대해 기억하고 있는 것: 없음", in training, evaluation and the app |
+| D1 | The app's prompt writes the empty slot out: "사용자에 대해 기억하고 있는 것: 없음", in training, evaluation and the app. **Withdrawn** after the diagnostic, before training (Section 2a) |
 | D2 | Whole dialogues (Option A); the app keeps whole turns up to its token budget (about 40 turns) |
 | D3 | A batch of 10 dialogues (about 6,990 steps, 3 epochs), reusing the 24,000 kept dialogues with no regeneration |
 | D4 | The diagnostic first, with its reading rules; the author reads its output and confirms the filter before training |
 | D5 | A fresh suite v2 with v1's structure, hash-checked against the development probes, v1 and Stage 1's data, frozen before the patch trains |
 | D6 | `v11`'s gates on v2: X3 and X4 at most 1.0%, with Stage 2's other gates and R |
 | Scope | `q4_k_m` is not read: `v11` (Q4_0) only, against `base`, its float file and `v10` |
+| Amendment (after the diagnostic) | Gate D for the patch: at least 17,500 dialogues; the batch stays 10. D1 withdrawn, the safest call delegated by the author (Section 2a) |
 
 ## 10. What it should do, and what it cannot say
 
@@ -297,13 +348,14 @@ Disk: about 5 GB more under `runs/stage1/patch` (as Stage 1's full run, without 
   in. The patch alone cannot bring X3 below r_whole, which the diagnostic measures before training; the filter
   lowers r_whole when it is taken.
 - **X4 should fall the same way.** Memory dialogues lost their opening turns as often (20.6% of their scored
-  replies); the empty slot does not touch them.
+  replies), and the filter judged them with their slot shown.
 - **G4 should stay at 0.0%.** v1.1 trains every position the gate reads (turns 1 to 12) with its whole history.
 - **G1 to G3, G5, G6 and Stage 2's Q gates should stay within noise.** The same replies are scored.
 - **R should hold**: the same replies, trained with more context.
 
-The prompt line and the whole dialogues change together, so v1.1's reading cannot apportion the effect between
-them; the diagnostic apportions part of it before training. Separating them fully would take two trainings.
+With D1 withdrawn the patch changes the data only: whole dialogues and the filter change together, and v1.1's
+reading cannot apportion the effect between them. The diagnostic apportions it before training (about 2.6 points
+from the windows, about 3.8% of the teacher's replies filtered out).
 
 ## 11. Commands
 
@@ -317,4 +369,4 @@ bash scripts/ncp/stage1_1.sh show    # the diagnostic, the patch's Stage 1 readi
 
 ## 12. Results
 
-Pending.
+The diagnostic: Section 2a. The patch and its reading on v2: pending.

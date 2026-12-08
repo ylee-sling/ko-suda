@@ -44,15 +44,18 @@ def test_the_patch_phase() -> None:
     written out and 10 dialogues a batch; its data from the full run."""
     full, patch = Sizes.of("full", False), Sizes.of("patch", False)
     changed = {k: v for k, v in asdict(patch).items() if asdict(full)[k] != v}
-    assert changed == {"batch_size": 10, "policy": "whole", "empty_slot": True}
+    # amended after the diagnostic (8 December 2026): D1 withdrawn, gate D at 17,500
+    assert changed == {"batch_size": 10, "policy": "whole", "keep_minimum": 17_500}
     assert (full.policy, full.empty_slot, Sizes.of("pilot", False).policy) == ("windows", False, "windows")
     dry = Sizes.of("patch", True)
-    assert (dry.batch_size, dry.policy, dry.empty_slot, dry.keep_target) == (5, "whole", True, 40)
+    assert (dry.batch_size, dry.policy, dry.empty_slot, dry.keep_target, dry.keep_minimum) == (5, "whole", False, 40,
+                                                                                               30)
     assert stage1.PHASES == ("pilot", "full", "patch") and stage1.DATA_FROM == {"patch": "full"}
-    assert stage1.system_for(patch, "너는 친구야.") == "너는 친구야.\n\n사용자에 대해 기억하고 있는 것: 없음"
-    assert stage1.system_for(full, "너는 친구야.") == "너는 친구야."
-    assert stage1.system_for(patch, "너는 친구야.", ["이름은 민지"]) == stage1.system_for(full, "너는 친구야.",
-                                                                                     ["이름은 민지"])
+    assert stage1.system_for(patch, "너는 친구야.") == stage1.system_for(full, "너는 친구야.") == "너는 친구야."
+    written = replace(patch, empty_slot=True)                     # the mechanism, kept for a later registration
+    assert stage1.system_for(written, "너는 친구야.") == "너는 친구야.\n\n사용자에 대해 기억하고 있는 것: 없음"
+    assert stage1.system_for(written, "너는 친구야.", ["이름은 민지"]) == stage1.system_for(full, "너는 친구야.",
+                                                                                       ["이름은 민지"])
 
 
 def test_the_patch_writes_no_dialogue(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -67,7 +70,7 @@ def test_the_patch_writes_no_dialogue(tmp_path: Path, monkeypatch: pytest.Monkey
     write_json(tmp_path / "patch" / "diag" / "diag.json", {"rules": {"windows_confirmed": True, "filter": False}})
     args = argparse.Namespace(root=tmp_path, phase="patch", dry=False)
     for _ in range(2):                                            # not complete: tried again, and stopped again
-        with pytest.raises(SystemExit, match="under the 20000 gate D asks"):
+        with pytest.raises(SystemExit, match="under the 17500 gate D asks"):
             stage1.gen(args)
     chosen = json.loads((tmp_path / "patch" / "data" / "selection.json").read_text())
     assert (chosen["complete"], chosen["source_kept"], chosen["kept"]) == (False, 5, 5)

@@ -4,7 +4,7 @@
 #
 # stage1_1.sh -- ko-suda's Stage 1.1 (docs/stage1_1.md): the patch for replies that invent what the user said.
 # The diagnostic first (where the claims come from), then the patch phase (Stage 1's full run's dialogues, whole,
-# with the empty memory slot written out), then its reading on the sealed suite v2 with Stage 2's machinery: the
+# the teacher's own claims filtered out), then its reading on the sealed suite v2 with Stage 2's machinery: the
 # patch's Q4_0 file against Stage 0's base, the patch's float file and Stage 1's full Q4_0 file (v1.0).
 #
 #   bash scripts/ncp/stage1_1.sh dry    in the foreground, CPU only, several minutes: Stage 1's dry run as the
@@ -27,8 +27,8 @@
 #   filter   the claims judge on every kept dialogue, whole, if the diagnostic's registered rule takes the filter
 #            (about 1.8 h of the L4); nothing otherwise
 #   patch    Stage 1's phase patch (PATCH_PARTS: gen build train export eval read): its data from the full run
-#            (less the dialogues that hold a line of v2 and those the filter flags), whole dialogues, the empty
-#            slot written out, 10 dialogues a batch; read by Stage 1's gates (runs/stage1/patch/stage1.md)
+#            (less the dialogues that hold a line of v2 and those the filter flags; at least 17,500), whole
+#            dialogues, 10 dialogues a batch; read by Stage 1's gates (runs/stage1/patch/stage1.md)
 #   eval     Stage 2's parts with the design stage1_1 (EVAL_PARTS: models cpu gpu judge read) in runs/stage1_1,
 #            from the patch's go. Opens the sealed suite v2 (gpu)
 #
@@ -213,8 +213,8 @@ print(f"dry run: diag rules {diag['rules']['windows_confirmed']}, {diag['rules']
       f"judge sets, verdict {gates['verdict']}, choice {gates['choice']}; v11: {gates['v11']['status']}")
 if undone:
     sys.exit("dry run: not done: " + ", ".join(undone))
-if (built["policy"], built["empty_slot"]) != ("whole", True):
-    sys.exit("dry run: the patch was not built from whole dialogues with the empty slot")
+if (built["policy"], built["empty_slot"]) != ("whole", False):
+    sys.exit("dry run: the patch was not built from whole dialogues with Stage 0's persona")
 if (root11 / "sealed_access.jsonl").exists():
     sys.exit("dry run: the sealed suite v2 was opened")
 PYEOF

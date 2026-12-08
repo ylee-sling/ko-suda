@@ -12,7 +12,7 @@ evaluation pipeline; the app is elsewhere, and no model weights are here.
 
 **Status (8 December 2026): Stage 0 ran on `suda-l4` (verdict go; `docs/stage0.md`, Section 9). Stage 1's
 pilot and full run: go (`docs/stage1.md`, Section 12). Stage 2: go, and the app's file is the Q4_0 file
-(`docs/stage2.md`, Section 12). Stage 1.1: registered; its diagnostic runs first (`docs/stage1_1.md`).**
+(`docs/stage2.md`, Section 12). Stage 1.1: registered; its diagnostic ran and took the filter (`docs/stage1_1.md`, Section 2a).**
 
 ## Layout
 
@@ -75,8 +75,8 @@ bash scripts/ncp/stage2.sh run      # in tmux (session ko-suda-s2); refused unle
 bash scripts/ncp/stage2.sh show     # the reading; the blind sheet is in runs/stage2/blind/
 ```
 
-Stage 1.1 (`docs/stage1_1.md`): the diagnostic, then the patch (the full run's dialogues, whole, with the empty
-memory slot written out) and its reading on the sealed suite v2 against the base, its float file and v1.0.
+Stage 1.1 (`docs/stage1_1.md`): the diagnostic, then the patch (the full run's dialogues, whole, the teacher's
+own claims filtered out) and its reading on the sealed suite v2 against the base, its float file and v1.0.
 
 ```bash
 bash scripts/ncp/stage1_1.sh dry    # Stage 1's dry run, then every part on stand-ins; never opens v2

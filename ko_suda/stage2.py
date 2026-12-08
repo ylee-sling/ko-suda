@@ -148,7 +148,8 @@ STAGE2 = Design(
     gates=GATES, head_to_head=("q4_k_m", "q4_0"), blind=("q4_0", "q4_k_m"), candidate_phase="full")
 # Stage 1.1 (docs/stage1_1.md, Section 6, D6; the author's decisions of 8 December 2026): the patch's Q4_0 file the
 # one candidate, beside the base, the patch's float file and Stage 1's Q4_0 file (v1.0); X3 and X4 at 1.0%; R: not
-# judged worse than v1.0.
+# judged worse than v1.0. Every file reads Stage 0's persona: D1 (the empty slot written out) was withdrawn after
+# the diagnostic, before the patch trained (Section 2a), so ``empty_slot`` names no file.
 STAGE1_1 = Design(
     name="stage1_1", registration="docs/stage1_1.md", suite="v2",
     arms={"base": ARMS["base"], "v10": "Stage 1's full run at Q4_0 (v1.0): the file Stage 2 chose",
@@ -157,7 +158,7 @@ STAGE1_1 = Design(
     sources={"base": ("stage0", BASE_VARIANT), "v10": ("reference", "q4_0"), "float": ("candidate", "float"),
              "v11": ("candidate", "q4_0")},
     candidates=("v11",), measured=("v11",), pairs=(("v11", "base"), ("v11", "float"), ("v11", "v10")),
-    memory=("v10", "v11"), dev=("base", "v10", "v11"), dev_claims=("v10", "v11"), empty_slot=frozenset({"float", "v11"}),
+    memory=("v10", "v11"), dev=("base", "v10", "v11"), dev_claims=("v10", "v11"), empty_slot=frozenset(),
     judged={"B": ("base", "above", "base_low_above"), "F": ("float", "at_least", "float_low_min"),
             "R": ("v10", "at_least", "reference_low_min")},
     gates={**GATES, "claims_max": 0.01, "memory_max": 0.01, "reference_low_min": 0.4}, head_to_head=None,
