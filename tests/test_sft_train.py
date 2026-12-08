@@ -110,6 +110,22 @@ def test_an_example_is_the_prompt_the_engine_writes_and_the_replies(pieces: sft.
         gemma_prompt(chat_messages(None, [(PAIRS[0]["user"], None)]), bos="<bos>"), pieces))
 
 
+def test_an_example_with_an_empty_slot_is_the_prompt_the_engine_writes(pieces: sft.Pieces) -> None:
+    system = system_text("너는 친구야.", [], empty_slot=True)
+    built = sft.example(PAIRS, system, pieces)
+    assert len(built["spans"]) == len(PAIRS)
+    for (begin, _), turn in zip(built["spans"], range(len(PAIRS)), strict=True):
+        history = [(p["user"], p["buddy"]) for p in PAIRS[:turn]] + [(PAIRS[turn]["user"], None)]
+        assert built["ids"][:begin] == reference_ids(gemma_prompt(chat_messages(system, history), bos="<bos>"), pieces)
+
+
+def test_whole_dialogues_are_one_example_from_the_first_turn() -> None:
+    for turns in range(6, 13):
+        assert sft.windows(turns, random.Random(0), "whole") == [(0, turns, 0)]
+    with pytest.raises(ValueError, match="unknown policy"):
+        sft.windows(8, random.Random(0), "sliding")
+
+
 def test_windows_score_every_reply_once() -> None:
     for turns in range(6, 13):
         for seed in range(40):
@@ -140,6 +156,38 @@ def test_build_writes_the_examples(tmp_path: Path, tiny_models: dict[str, str]) 
         assert all(0 < a < b <= len(row["ids"]) for a, b in row["spans"])
     assert by_number == {d["number"]: len(d["pairs"]) for d in kept}            # every reply scored once
     assert info["train"]["scored_tokens"] == sum(b - a for r in rows for a, b in r["spans"])
+    assert (info["policy"], info["empty_slot"]) == ("windows", False)
+
+
+def test_the_whole_policy_scores_the_same_replies(tmp_path: Path, tiny_models: dict[str, str]) -> None:
+    """Stage 1.1's builder: one example per dialogue, from its first turn, the empty slot written out; the same
+    held-out dialogues and the same scored replies as Stage 1's windows, each once."""
+    persona = {"banmal": "너는 친구야.", "jondaemal": "당신은 말동무예요."}
+    kept = [{"number": n, "spec": {"register": "banmal" if n % 3 else "jondaemal", "facts": ["이름은 민지"] * (n % 2)},
+             "pairs": PAIRS[:6 + n % 6]} for n in range(60)]
+    tokenizer = Path(tiny_models["qat"]) / "tokenizer.model"
+    sft.build(kept, tokenizer, persona, tmp_path / "v10", heldout_per_mille=200)
+    info = sft.build(kept, tokenizer, persona, tmp_path / "v11", heldout_per_mille=200, policy="whole",
+                     empty_slot=True)
+
+    def replies(path: Path) -> dict[tuple[int, str], list[list[int]]]:
+        found: dict[tuple[int, str], list[list[int]]] = {}
+        for split in ("train", "heldout"):
+            for row in (json.loads(line) for line in (path / f"{split}.jsonl").read_text().splitlines()):
+                found.setdefault((row["number"], split), []).extend(row["ids"][a:b] for a, b in row["spans"])
+        return found
+
+    old, new = replies(tmp_path / "v10"), replies(tmp_path / "v11")
+    assert set(old) == set(new) and all(sorted(old[key]) == sorted(new[key]) for key in old)
+    rows = [json.loads(line) for line in (tmp_path / "v11" / "train.jsonl").read_text().splitlines()]
+    assert all(row["first"] == 0 and row["score_from"] == 0 and row["last"] == len(kept[row["number"]]["pairs"])
+               for row in rows)
+    assert info["train"]["examples"] == info["train"]["dialogues"] and (info["policy"], info["empty_slot"]) == \
+        ("whole", True)
+    empty = system_text(persona["banmal"], [], empty_slot=True)
+    plain = [r for r in rows if not kept[r["number"]]["spec"]["facts"] and kept[r["number"]]["spec"]["register"] ==
+             "banmal"]
+    assert plain and all(sft.Pieces(tokenizer).processor.DecodeIds(r["ids"]).count(empty) == 1 for r in plain)
 
 
 # --- LoRA and the loss (ported) --------------------------------------------------------------------------------------

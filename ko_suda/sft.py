@@ -10,11 +10,13 @@ message and a blank line), ``<end_of_turn>``, the tokens of ``"\\n"``, ``<start_
 SentencePiece model (``tokenizer.model``), which Stage 0 compared with the engine's. A **span** is a reply's tokens
 with the ``<end_of_turn>`` that ends it: what the model must produce after a prompt that ends with ``model\\n``.
 
-**Windows** (``windows``). The app keeps the last 6 to 10 turns of a conversation. A dialogue of n turns draws a
-window size w from 6 to 10: if n is at most w it is one example, every reply scored; otherwise it is two, its first
-w turns (all scored) and its last w turns (only the replies after turn w scored, so every reply is scored once),
-the second starting in the middle of the conversation as the app's prompt will. The system message, the persona
-and the memory slot, heads every example.
+**Windows** (``windows``), by policy. ``"windows"`` (Stage 1): the app keeps the last 6 to 10 turns of a
+conversation. A dialogue of n turns draws a window size w from 6 to 10: if n is at most w it is one example, every
+reply scored; otherwise it is two, its first w turns (all scored) and its last w turns (only the replies after turn
+w scored, so every reply is scored once), the second starting in the middle of the conversation as the app's prompt
+will. A reply of the second window that refers back to a turn before it is trained without that turn
+(``docs/stage1_1.md``). ``"whole"`` (Stage 1.1): every dialogue is one example from its first turn, every reply
+scored once with its whole history. The system message, the persona and the memory slot, heads every example.
 """
 
 from __future__ import annotations
@@ -28,10 +30,11 @@ from typing import Any
 from ko_suda.common import write_json, write_jsonl
 from ko_suda.dialogue import system_text
 
-__all__ = ["HELDOUT_PER_MILLE", "MAX_TOKENS", "WINDOW", "Pieces", "build", "example", "is_heldout", "prompt_ids",
-           "windows"]
+__all__ = ["HELDOUT_PER_MILLE", "MAX_TOKENS", "POLICIES", "WINDOW", "Pieces", "build", "example", "is_heldout",
+           "prompt_ids", "windows"]
 
 WINDOW = (6, 10)
+POLICIES = ("windows", "whole")
 MAX_TOKENS = 1_536                    # of an example: the app's 2,048 less a reply's budget and a margin
 HELDOUT_PER_MILLE = 30
 TURN = ("<start_of_turn>", "<end_of_turn>")
@@ -87,8 +90,12 @@ def prompt_ids(pairs: Sequence[Mapping[str, str]], system: str | None, pieces: P
     return built["ids"][:built["spans"][0][0]]
 
 
-def windows(turns: int, rng: random.Random) -> list[tuple[int, int, int]]:
-    """``(first, last, score_from)`` of a dialogue's examples (module docstring)."""
+def windows(turns: int, rng: random.Random, policy: str = "windows") -> list[tuple[int, int, int]]:
+    """``(first, last, score_from)`` of a dialogue's examples under ``policy`` (module docstring)."""
+    if policy == "whole":
+        return [(0, turns, 0)]
+    if policy != "windows":
+        raise ValueError(f"unknown policy {policy!r}: one of {POLICIES}")
     size = rng.randint(*WINDOW)
     if turns <= size:
         return [(0, turns, 0)]
@@ -101,18 +108,21 @@ def is_heldout(number: int, per_mille: int = HELDOUT_PER_MILLE) -> bool:
 
 
 def build(kept: Sequence[Mapping[str, Any]], tokenizer_model: Path, persona: Mapping[str, str], out: Path,
-          seed: int = 0, heldout_per_mille: int = HELDOUT_PER_MILLE) -> dict[str, Any]:
+          seed: int = 0, heldout_per_mille: int = HELDOUT_PER_MILLE, policy: str = "windows",
+          empty_slot: bool = False) -> dict[str, Any]:
     """``out/train.jsonl`` and ``out/heldout.jsonl`` from the kept dialogues (``number``, ``spec``, ``pairs``), and
-    ``out/sft.json`` with the counts. An example longer than MAX_TOKENS is left out and counted."""
+    ``out/sft.json`` with the counts. An example longer than MAX_TOKENS is left out and counted. ``policy`` cuts the
+    windows; ``empty_slot`` writes an empty memory slot out (``dialogue.system_text``). The held-out dialogues are
+    the same under every policy."""
     pieces = Pieces(tokenizer_model)
     rows: dict[str, list[dict[str, Any]]] = {"train": [], "heldout": []}
     too_long = 0
     for dialogue in kept:
         spec = dialogue["spec"]
-        system = system_text(persona[spec["register"]], spec["facts"])
+        system = system_text(persona[spec["register"]], spec["facts"], empty_slot=empty_slot)
         rng = random.Random(f"ko-suda-sft:{seed}:{dialogue['number']}")
         split = "heldout" if is_heldout(dialogue["number"], heldout_per_mille) else "train"
-        for first, last, score_from in windows(len(dialogue["pairs"]), rng):
+        for first, last, score_from in windows(len(dialogue["pairs"]), rng, policy):
             built = example(dialogue["pairs"], system, pieces, first, last, score_from)
             if len(built["ids"]) > MAX_TOKENS:
                 too_long += 1
@@ -122,8 +132,8 @@ def build(kept: Sequence[Mapping[str, Any]], tokenizer_model: Path, persona: Map
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     info: dict[str, Any] = {"dialogues": len(kept), "too_long": too_long, "seed": seed, "max_tokens": MAX_TOKENS,
-                            "window": list(WINDOW), "tokenizer": str(tokenizer_model),
-                            "heldout_per_mille": heldout_per_mille}
+                            "window": list(WINDOW), "policy": policy, "empty_slot": empty_slot,
+                            "tokenizer": str(tokenizer_model), "heldout_per_mille": heldout_per_mille}
     for split, examples in rows.items():
         write_jsonl(out / f"{split}.jsonl", examples)
         scored = sum(b - a for e in examples for a, b in e["spans"])

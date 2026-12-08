@@ -117,6 +117,7 @@ def test_memory_facts_and_their_slot() -> None:
     persona = json.loads((ROOT / "data" / "probes" / "persona.json").read_text(encoding="utf-8"))["banmal"]
     system = dialogue.system_text(persona, drawn[0])
     assert facts_of(system) == drawn[0] and facts_of(persona) == [] and facts_of(None) == []
+    assert facts_of(dialogue.system_text(persona, [], empty_slot=True)) == []        # Stage 1.1's empty slot
     script = {"id": "x", "index": 0, "turns": []}
     assert stage2.with_memory(script, persona, bank) == {**script, "system": system}
 

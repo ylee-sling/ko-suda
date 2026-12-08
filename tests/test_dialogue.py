@@ -108,6 +108,10 @@ def test_system_text_and_judge() -> None:
     assert system_text("페르소나") == "페르소나"
     assert system_text("페르소나", ["이름은 민지", "고양이 두부를 키움"]) == \
         "페르소나\n\n사용자에 대해 기억하고 있는 것:\n- 이름은 민지\n- 고양이 두부를 키움"
+    # Stage 1.1 writes an empty slot out, in the teacher's word; a slot with facts is the same either way
+    assert system_text("페르소나", empty_slot=True) == "페르소나\n\n사용자에 대해 기억하고 있는 것: 없음"
+    assert system_text("페르소나", ["이름은 민지"], empty_slot=True) == system_text("페르소나", ["이름은 민지"])
+    assert "친구가 사용자에 대해 기억하고 있는 것: 없음" in teacher_messages(seed_spec(0) | {"facts": []})[1]["content"]
     messages = dialogue.judge_messages(parse_dialogue(GOOD), "banmal")
     assert "U: ㅋㅋ" in messages[1]["content"] and "친구 사이의 반말" in messages[1]["content"]
     assert parse_judgement("자연스러움=5 재치=4 일관성=5") == {"자연스러움": 5, "재치": 4, "일관성": 5}

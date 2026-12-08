@@ -27,13 +27,15 @@ from typing import Any
 
 from ko_suda.common import DATA
 
-__all__ = ["JUDGE_KEYS", "JUDGE_MINIMUM", "MAX_TURNS", "MEMORY_HEADER", "MIN_TURNS", "SEED", "FormatError",
+__all__ = ["EMPTY_SLOT", "JUDGE_KEYS", "JUDGE_MINIMUM", "MAX_TURNS", "MEMORY_HEADER", "MIN_TURNS", "SEED",
+           "FormatError",
            "judge_messages", "judged_ok", "load_bank", "parse_dialogue", "parse_judgement", "seed_spec",
            "system_text", "teacher_messages"]
 
 SEED = 20261207
 MIN_TURNS, MAX_TURNS = 6, 12
 MEMORY_HEADER = "사용자에 대해 기억하고 있는 것:"
+EMPTY_SLOT = "없음"                     # an empty memory slot, written out (Stage 1.1; the teacher's word)
 JUDGE_KEYS = ("자연스러움", "재치", "일관성")
 JUDGE_MINIMUM = {"자연스러움": 4, "재치": 3, "일관성": 4}
 _LINE = re.compile(r"^([UB])\s*[:：]\s*(.*)$")
@@ -160,10 +162,12 @@ def parse_dialogue(text: str) -> list[dict[str, str]]:
     return [{"user": turns[i][1], "buddy": turns[i + 1][1]} for i in range(0, len(turns), 2)]
 
 
-def system_text(persona: str, facts: Sequence[str] = ()) -> str:
-    """The system message of the student's prompt: the persona, then the memory slot if it holds anything."""
+def system_text(persona: str, facts: Sequence[str] = (), empty_slot: bool = False) -> str:
+    """The system message of the student's prompt: the persona, then the memory slot if it holds anything. With
+    ``empty_slot`` (Stage 1.1, ``docs/stage1_1.md``) an empty slot is written out as one line, the header and
+    EMPTY_SLOT, as the teacher's request writes it; without it (Stage 1, the default) it is left out."""
     if not facts:
-        return persona
+        return persona + "\n\n" + MEMORY_HEADER + " " + EMPTY_SLOT if empty_slot else persona
     return persona + "\n\n" + MEMORY_HEADER + "\n" + "\n".join(f"- {fact}" for fact in facts)
 
 
