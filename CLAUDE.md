@@ -13,7 +13,10 @@ dialogues, 8 December 2026) ran on `suda-l4`: go, every gate held; their figures
 as the author reported them. Stage 2 (`docs/stage2.md`: Q4_0 against Q4_K_M, the sealed suite, three diagnostics,
 a local judge) is registered, built and dry-run in the sandbox on 8 December 2026, with the guardrail at 0.2.0; the
 author confirmed R1 to R14 after its first `check` on `suda-l4` (8 December 2026), with gates X3 and X4 amended from
-1.0% to 8.0% before the sealed suite was opened (`docs/stage2.md`, Section 2a). It has not run.**
+1.0% to 8.0% before the sealed suite was opened (`docs/stage2.md`, Section 2a). It ran on `suda-l4` on 8 December
+2026: go, every gate held for both candidates, and the choice is `q4_0`; the sealed suite was opened once (at
+`c5af97b`) and is spent. Its figures are in `docs/stage2.md`, Section 12, as the author reported them; X3 is 7.4% in
+the float file as in `q4_0`.**
 
 ## Working agreements
 

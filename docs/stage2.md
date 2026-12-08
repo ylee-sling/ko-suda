@@ -2,11 +2,12 @@
 
 Status: **registered on 8 December 2026, built and dry-run in the sandbox, before the sealed suite was opened by
 anyone. The author confirmed the decisions of Section 2 on 8 December 2026, after the first `check` on `suda-l4`,
-with gates X3 and X4 amended from 1.0% to 8.0% before the sealed suite was opened (Section 2a).**
-`ko_suda/stage2.py` opens the sealed suite only in a run of this registration as pushed (Section 6).
+with gates X3 and X4 amended from 1.0% to 8.0% before the sealed suite was opened (Section 2a). It ran on
+`suda-l4` on 8 December 2026: go, and the choice is `q4_0` (Section 12). The sealed suite was opened once, at
+`c5af97b`, and is spent. This document is frozen; a later change is a deviation recorded in Section 13.**
 
 Every number says what it is: *measured* (by which run), *reported* (by which source) or *predicted* (by which
-reasoning). Nothing in this document is measured on the sealed suite.
+reasoning). The results (Section 12) are *reported by the author* from the run.
 
 ## 1. Where Stage 2 starts
 
@@ -367,7 +368,75 @@ flags before `run`.
 
 ## 12. Results
 
-None yet.
+### The run (8 December 2026): go, `q4_0`
+
+*Reported by the author* from `bash scripts/ncp/stage2.sh show` on `suda-l4` (exit 0). The sealed suite was opened
+once, at `c5af97bcb063` (2026-12-08T09:55:07Z). All 15 gates held for both candidates. The choice rule took
+`q4_0`, because the judge did not prefer `q4_k_m` beyond chance.
+
+**Files, memory and speed** (the CPU build, 4 threads):
+
+| File | Bytes | SHA-256 | Peak, no-mmap | tok/s, no-mmap | Peak, default | tok/s, default |
+|---|---|---|---|---|---|---|
+| `q4_0` | 720,425,632 | `15cffc055a1741b6` | 885.7 MB | 31.8 [31.6, 32.1] | 1,276.9 MB | 31.3 |
+| `q4_k_m` | 806,058,400 | `78e3cf79bd82ca75` | 973.6 MB | 24.2 | 1,047.8 MB | 24.4 |
+
+Probe perplexity: `float` 35.67; `q4_0` 39.80, with a KL divergence of 0.2820 from `float` (Stage 1's figure
+again, as Section 8 predicted); `q4_k_m` 36.31, KL 0.0873.
+
+**The sealed suite** (deploy; 200 scripts x 12 turns x 2 seeds):
+
+| Measure | `base` | `float` | `q4_0` | `q4_k_m` |
+|---|---|---|---|---|
+| Q1 language drift | 4.7% | 0.0% | 0.1% | 0.0% |
+| Q2 markdown | 0.9% | 0.0% | 0.0% | 0.0% |
+| Q3 1 to 3 sentences, short, ended | 94.5% | 100.0% | 99.9% | 100.0% |
+| Q4 collapsed by the last turn | 5.8% | 0.0% | 0.0% | 0.0% |
+| Q5 mean non-space characters | 18.1 | 22.7 | 23.0 | 22.8 |
+| Q6 a sentence ends politely | 1.7% | 0.3% | 0.1% | 0.2% |
+| X1 another script or a stray Latin word | 10.6% | 0.1% | 0.3% | 0.1% |
+| X2 a word said twice | 1.4% | 0.6% | 0.8% | 0.5% |
+| X3 judged claims the user never made | 0.3% | 7.4% | 7.4% | 7.6% |
+
+`q4_0`'s 7.4% is 353 of 4,800 replies, in 223 of the 400 conversations.
+
+**The memory arm** (200 scripts x 12 turns x 1 seed):
+
+- `q4_0`: Q1 0.0%, Q2 0.0%, Q3 100.0%, Q4 0.0%, Q6 0.0%, X1 0.2%, X2 0.4%. X4 is 5.3%: 128 of 2,400 replies, in
+  85 of 200 conversations.
+- `q4_k_m`: X4 5.5%: 133 of 2,400 replies, in 90 of 200 conversations.
+
+**The judge's preferences** (whole conversations, both orders):
+
+| X against Y | X's win share [95%] | Wins / ties / losses |
+|---|---|---|
+| `q4_0` against `base` | 88.8% [85.9, 91.5] | 710 / 0 / 90 (the two orders agree in 88.5%) |
+| `q4_k_m` against `base` | 88.0% [84.6, 91.1] | 704 / 0 / 96 |
+| `q4_0` against `float` | 46.0% [42.8, 49.2] | |
+| `q4_k_m` against `float` | 47.2% [44.0, 50.4] | |
+| `q4_k_m` against `q4_0` | 51.6% [47.6, 55.5] | |
+
+**The gates and the choice**:
+
+- X3 held at 7.4% (`q4_0`) and 7.6% (`q4_k_m`) under the amended 8.0%, the small margin that Section 2a warned of.
+- F held with lower bounds of 42.8% and 44.0% against 40%; B with 85.9% and 84.6% against 50%.
+- `q4_k_m`'s lower bound against `q4_0` is 47.6%, not over 50%, so the choice is `q4_0`.
+
+**What it says.**
+
+- **`q4_0` ships.** Against `q4_k_m` it is 85.6 MB smaller, with 87.9 MB less peak memory (no-mmap), and 31%
+  faster (31.8 against 24.2 tok/s). The judge does not tell the two apart, although `q4_k_m`'s KL divergence from
+  `float` is about a third of `q4_0`'s.
+- **Four bits cost little in judged quality.** `q4_0` is preferred to its float file in 46.0% [42.8, 49.2] of the
+  answers: below even, within F's margin.
+- **The fine-tune** is preferred to the base in 88.8% of the answers. It removes the base's drift, markdown,
+  collapse and stray scripts (X1 10.6% to 0.3%).
+- **The fault comes from the fine-tune, not the quantisation.** X3 is 7.4% in the float file as in `q4_0`. Which
+  part of the fine-tune causes it is Stage 1.1's question (`docs/stage1_1.md`). With a memory slot X4 is lower,
+  5.3%, but the fault is not gone. The base is at 0.3%.
+- **The sealed suite is spent** (Section 6). Stage 1.1's model is read on a new one.
+
+Not reported: the author's blind sheet; the no-repack mode's memory and speed; the run's duration.
 
 ## 13. Deviations
 

@@ -10,8 +10,8 @@ evaluation pipeline; the app is elsewhere, and no model weights are here.
   `docs/stage1.md` (data and fine-tune), `docs/stage2.md` (which 4-bit file ships, read on the sealed suite).
 
 **Status (8 December 2026): Stage 0 ran on `suda-l4` (verdict go; `docs/stage0.md`, Section 9). Stage 1's
-pilot and full run: go (`docs/stage1.md`, Section 12). Stage 2 is registered (`docs/stage2.md`), built and
-dry-run; it has not run, and the sealed suite has not been opened.**
+pilot and full run: go (`docs/stage1.md`, Section 12). Stage 2: go, and the app's file is the Q4_0 file
+(`docs/stage2.md`, Section 12).**
 
 ## Layout
 
