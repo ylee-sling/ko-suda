@@ -23,10 +23,14 @@ import pytest
 from ko_suda import dialogue, korean, rollouts, stage2
 from ko_suda.common import file_sha256, read_jsonl, write_json, write_jsonl
 from ko_suda.stage2 import (
+    ARMS,
     CANDIDATES,
     GATES,
+    MEASURED,
     PAIRS,
     SEALED_SHA256,
+    STAGE1_1,
+    STAGE2,
     Sizes,
     blind_sheet,
     callback_marked,
@@ -310,6 +314,128 @@ def test_the_choice_rule_by_hand() -> None:
 
 
 # ---------------------------------------------------------------------------------------------
+# Stage 1.1's design (docs/stage1_1.md, Section 6)
+# ---------------------------------------------------------------------------------------------
+
+def test_stage_2s_design_is_stage_2_as_it_ran() -> None:
+    assert (STAGE2.suite, STAGE2.registration, STAGE2.candidate_phase) == ("v1", "docs/stage2.md", "full")
+    assert (dict(STAGE2.arms), STAGE2.candidates, STAGE2.measured, STAGE2.pairs) == (ARMS, CANDIDATES, MEASURED,
+                                                                                    PAIRS)
+    assert STAGE2.gates == GATES and STAGE2.head_to_head == ("q4_k_m", "q4_0") and not STAGE2.empty_slot
+    assert STAGE2.dev == MEASURED and STAGE2.dev_claims == () and STAGE2.memory == CANDIDATES
+    assert stage2._design(argparse.Namespace()) is STAGE2 and stage2._phase(argparse.Namespace()) == "full"
+
+
+def test_stage_1_1s_design() -> None:
+    """The author's decisions of 8 December 2026 (D6 and the scope): the patch's Q4_0 file the one candidate,
+    beside the base, the patch's float file and Stage 1's full Q4_0 file; X3 and X4 at 1.0%; R at 0.40."""
+    d = STAGE1_1
+    assert (d.suite, d.registration, d.candidate_phase) == ("v2", "docs/stage1_1.md", "patch")
+    assert list(d.arms) == ["base", "v10", "float", "v11"] and d.candidates == ("v11",) and d.measured == ("v11",)
+    assert dict(d.sources) == {"base": ("stage0", "qat-q4_0"), "v10": ("reference", "q4_0"),
+                               "float": ("candidate", "float"), "v11": ("candidate", "q4_0")}
+    assert d.pairs == (("v11", "base"), ("v11", "float"), ("v11", "v10")) and d.memory == ("v10", "v11")
+    assert d.dev == ("base", "v10", "v11") and d.dev_claims == ("v10", "v11") and d.empty_slot == {"float", "v11"}
+    assert {k: v for k, v in d.gates.items() if GATES.get(k) != v} == {
+        "claims_max": 0.01, "memory_max": 0.01, "reference_low_min": 0.4}
+    assert d.judged["R"] == ("v10", "at_least", "reference_low_min") and d.head_to_head is None
+    assert d.blind == ("v10", "v11") and stage2.DESIGNS == {"stage2": STAGE2, "stage1_1": STAGE1_1}
+    assert Sizes().planned(d) == {"pairs": 3 * 400 * 2, "claims": 4 * 400 + 2 * 200}
+    assert stage2._phase(argparse.Namespace(design="stage1_1", stage1_phase=None)) == "patch"
+    assert stage2._phase(argparse.Namespace(design="stage1_1", stage1_phase="full")) == "full"
+
+
+def reading_1_1() -> dict[str, Any]:
+    """A reading of Stage 1.1's design on which every gate of v11 holds."""
+    cell = {"summary": _summary(), "polite_any": {"point": 0.001}, "script": {"point": 0.002},
+            "stutter": {"point": 0.001}, "claims": {"read": True, "rate": {"point": 0.004}}}
+    return {"arms": {"v11": {"bytes": 720_425_632, "M": True, "P": True}},
+            "sealed": {"base": {"summary": _summary(drift=0.05, collapsed=0.067, chars=17.8)}, "v11": cell},
+            "memory": {"v11": {"claims": {"read": True, "rate": {"point": 0.003}}}},
+            "pairs": {"v11-base": {"read": True, "share": {"point": 0.88, "low": 0.85, "high": 0.91}},
+                      "v11-float": {"read": True, "share": {"point": 0.47, "low": 0.43, "high": 0.50}},
+                      "v11-v10": {"read": True, "share": {"point": 0.55, "low": 0.51, "high": 0.59}}}}
+
+
+@pytest.mark.parametrize(("path", "value", "gate", "holds"), [
+    (("sealed", "v11", "claims", "rate", "point"), 0.01, "X3", True),
+    (("sealed", "v11", "claims", "rate", "point"), 0.0101, "X3", False),
+    (("sealed", "v11", "claims", "rate", "point"), 0.074, "X3", False),               # v1.0's sealed figure
+    (("memory", "v11", "claims", "rate", "point"), 0.01, "X4", True),
+    (("memory", "v11", "claims", "rate", "point"), 0.0101, "X4", False),
+    (("pairs", "v11-v10", "share", "low"), 0.4, "R", True),
+    (("pairs", "v11-v10", "share", "low"), 0.399, "R", False),
+    (("pairs", "v11-v10", "read"), False, "R", None),
+    (("pairs", "v11-base", "share", "low"), 0.5, "B", False),
+    (("pairs", "v11-float", "share", "low"), 0.399, "F", False),
+    (("arms", "v11", "bytes"), 900_000_001, "S", False),
+])
+def test_stage_1_1s_gates_by_hand(path: tuple[Any, ...], value: Any, gate: str, holds: bool | None) -> None:
+    every = gates(reading_1_1(), STAGE1_1)
+    assert every["v11"]["status"] == "eligible" and set(every["v11"]) == {
+        "S", "M", "P", "Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "X1", "X2", "X3", "X4", "B", "F", "R", "status"}
+    assert (every["choice"], every["verdict"], every["prefer_q4_k_m"]) == ("v11", "go", None)
+    changed = copy.deepcopy(reading_1_1())
+    target = changed
+    for key in path[:-1]:
+        target = target[key]
+    target[path[-1]] = value
+    g = gates(changed, STAGE1_1)
+    assert g["v11"][gate] is holds
+    expected = {True: ("eligible", "v11", "go"), False: ("failed", None, "stop"), None: ("unread", None, "not read")}
+    assert (g["v11"]["status"], g["choice"], g["verdict"]) == expected[holds]
+    assert choose({"v11": "eligible"}, None, STAGE1_1) == ("v11", "go", None)
+
+
+def test_stage_1_1s_judge_sets(tmp_path: Path) -> None:
+    rows = [{"id": f"{s}/s0", "script": s, "topic": "t", "seed": 0, "turns": [{"user": "u", "reply": "r"}]}
+            for s in ("a", "b")]
+    for cell in ("sealed/base", "sealed/v10", "sealed/float", "sealed/v11", "memory/v10", "memory/v11",
+                 "dev/v10/deploy", "dev/v11/deploy", "dev/base/deploy", "sealed/q4_0"):
+        directory = tmp_path / "cells" / cell
+        directory.mkdir(parents=True)
+        write_jsonl(directory / "conversations.jsonl", rows)
+        (directory / ".done").write_text("")
+    names = [s["name"] for s in stage2.judge_sets(tmp_path, STAGE1_1)]
+    assert names == ["pair-v11-base", "pair-v11-float", "pair-v11-v10", "claims-sealed-base", "claims-sealed-v10",
+                     "claims-sealed-float", "claims-sealed-v11", "claims-memory-v10", "claims-memory-v11",
+                     "claims-dev-v10-deploy", "claims-dev-v11-deploy"]
+    # Stage 2's design reads its own cells only: here its base, float and q4_0 sealed cells
+    assert [s["name"] for s in stage2.judge_sets(tmp_path)] == ["pair-q4_0-base", "pair-q4_0-float",
+                                                                 "claims-sealed-base", "claims-sealed-float",
+                                                                 "claims-sealed-q4_0"]
+
+
+def test_each_file_reads_its_own_prompt() -> None:
+    persona = "너는 친구야."
+    scripts = [{"id": "s1", "index": 1, "turns": []}, {"id": "s2", "index": 2, "turns": [], "topic": "t"}]
+    written = dialogue.system_text(persona, (), empty_slot=True)
+    assert written == persona + "\n\n사용자에 대해 기억하고 있는 것: 없음" and facts_of(written) == []
+    for name in ("v11", "float"):
+        assert stage2.own_prompt(scripts, name, persona, STAGE1_1) == [{**s, "system": written} for s in scripts]
+    for name in ("base", "v10"):
+        assert stage2.own_prompt(scripts, name, persona, STAGE1_1) == scripts
+    assert all(stage2.own_prompt(scripts, name, persona, STAGE2) == scripts for name in ARMS)
+    # a slot that holds facts is the same text whichever file reads it
+    assert stage2.with_memory(scripts[0], persona)["system"] == dialogue.system_text(
+        persona, memory_facts(1), empty_slot=True)
+
+
+def test_stage_1_1s_reading_as_markdown() -> None:
+    result = {"design": "stage1_1", "dry_run": False, "read": "now", "gates": gates(reading_1_1(), STAGE1_1),
+              "arms": {}, "dev": {}, "sealed": {}, "memory": {}, "pairs": {}, "examples": {}, "access": [],
+              "cells": {}, "sizes": {}}
+    report = stage2.render(result)
+    assert report.startswith("# ko-suda Stage 1.1: the patched file, read on the sealed suite v2")
+    assert "**Verdict: go. Choice: `v11`.**" in report and "| Gate | Rule | `v11` |" in report
+    assert "never made: at most 1.0% of replies" in report and "or against it: at most 1.0% of replies" in report
+    assert "| R | not judged worse than `v10` (v1.0): lower bound at least 0.40 | pass |" in report
+    assert "Choice rule: go with `v11` if every gate holds; stop if one fails." in report
+    stage_2 = stage2.render({**result, "design": "stage2", "gates": gates(reading())})
+    assert "| R |" not in stage_2 and "Choice rule: `q4_k_m` only if both are eligible" in stage_2
+
+
+# ---------------------------------------------------------------------------------------------
 # The sealed suite's guard
 # ---------------------------------------------------------------------------------------------
 
@@ -346,36 +472,68 @@ def test_the_registration_in_a_scratch_repository(tmp_path: Path) -> None:
     _git(work, "push", "-q", "origin", "HEAD:main")
     _git(work, "fetch", "-q", "origin")
     assert registration(work)["problems"] == ["docs/stage2.md is not in HEAD"]
+    assert registration(work, "docs/stage1_1.md")["problems"] == ["docs/stage1_1.md is not in HEAD"]
+    (work / "docs").mkdir(exist_ok=True)
+    (work / "docs" / "stage1_1.md").write_text("registered\n")
+    _git(work, "add", ".")
+    _git(work, "commit", "-q", "-m", "Stage 1.1's registration")
+    _git(work, "push", "-q", "origin", "HEAD:main")
+    _git(work, "fetch", "-q", "origin")
+    assert registration(work, "docs/stage1_1.md")["problems"] == []
     assert registration(tmp_path / "nowhere")["problems"][0].endswith("is not a git checkout")
 
 
 def test_the_sealed_suite_is_opened_only_by_the_registration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     paths = stage2.Paths(tmp_path / "run")
-    monkeypatch.setattr(stage2, "SEALED", tmp_path / "missing.jsonl")
-    stand_ins = sealed_scripts(argparse.Namespace(dry=True), paths, Sizes.of(True))   # never touches SEALED
+
+    def suite_at(directory: Path, digest: str, name: str = "v1") -> None:
+        monkeypatch.setitem(stage2.SUITES, name, {**stage2.SUITES[name], "dir": directory, "sha256": digest})
+
+    suite_at(tmp_path / "missing", "0" * 64)
+    stand_ins = sealed_scripts(argparse.Namespace(dry=True), paths, Sizes.of(True))   # never touches the suite
     assert len(stand_ins) == 8 and all(s["id"].startswith("stand-in-dev-") for s in stand_ins)
     assert not paths.access.exists()
     real = argparse.Namespace(dry=False)
-    with pytest.raises(SystemExit, match="pushed registration"):
+    with pytest.raises(SystemExit, match=r"pushed registration \(docs/stage2.md\)"):
         sealed_scripts(real, paths, Sizes.of(False), check=lambda: {"commit": "c" * 40, "problems": ["dirty"]})
-    other = tmp_path / "other.jsonl"
-    other.write_text("{}\n")
-    monkeypatch.setattr(stage2, "SEALED", other)
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "banter_sealed.jsonl").write_text("{}\n")
+    suite_at(other, "0" * 64)
     with pytest.raises(SystemExit, match="not the frozen"):
         sealed_scripts(real, paths, Sizes.of(False), check=lambda: {"commit": "c" * 40, "problems": []})
     assert not paths.access.exists()
-    suite = tmp_path / "suite.jsonl"
+    frozen = tmp_path / "frozen"
+    frozen.mkdir()
+    suite = frozen / "banter_sealed.jsonl"
     rows = [{"id": f"s{i}", "index": i, "topic": f"t{i // 2}", "group": "g", "turns": []} for i in range(200)]
     write_jsonl(suite, rows)
-    monkeypatch.setattr(stage2, "SEALED", suite)
-    monkeypatch.setattr(stage2, "SEALED_SHA256", file_sha256(suite))
+    suite_at(frozen, file_sha256(suite))
     assert sealed_scripts(real, paths, Sizes.of(False), check=lambda: {"commit": "c" * 40, "problems": []}) == rows
     access = read_jsonl(paths.access)
     assert len(access) == 1 and access[0]["commit"] == "c" * 40 and access[0]["sha256"] == file_sha256(suite)
+    assert access[0]["suite"] == "v1"
     write_jsonl(suite, rows[:199])
-    monkeypatch.setattr(stage2, "SEALED_SHA256", file_sha256(suite))
+    suite_at(frozen, file_sha256(suite))
     with pytest.raises(SystemExit, match="199 scripts"):
         sealed_scripts(real, paths, Sizes.of(False), check=lambda: {"commit": "c" * 40, "problems": []})
+    # Stage 1.1's design opens the suite v2, under its own registration, and records which suite it opened
+    patch = argparse.Namespace(dry=False, design="stage1_1")
+    with pytest.raises(SystemExit, match=r"sealed suite v2 .*\(docs/stage1_1.md\)"):
+        sealed_scripts(patch, paths, Sizes.of(False), check=lambda: {"commit": "d" * 40, "problems": ["dirty"]})
+    write_jsonl(suite, rows)
+    suite_at(frozen, file_sha256(suite), "v2")
+    assert sealed_scripts(patch, paths, Sizes.of(False), check=lambda: {"commit": "d" * 40, "problems": []}) == rows
+    assert [a["suite"] for a in read_jsonl(paths.access)] == ["v1", "v2"]
+
+
+def test_the_suites_are_the_frozen_files() -> None:
+    for name, suite in stage2.SUITES.items():
+        path = stage2.sealed_file(name)
+        assert path.parent == suite["dir"] and file_sha256(path) == suite["sha256"], name
+    assert stage2.SEALED_SHA256 == stage2.SUITES["v1"]["sha256"]
+    assert {design.suite: design.registration for design in stage2.DESIGNS.values()} == {
+        "v1": "docs/stage2.md", "v2": "docs/stage1_1.md"}
 
 
 # ---------------------------------------------------------------------------------------------

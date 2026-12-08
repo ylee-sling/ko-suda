@@ -4,10 +4,12 @@
 stage1.py -- ko-suda's Stage 1 (``docs/stage1.md``): synthetic banter from a local Gemma 4 teacher, filtered; a LoRA
 fine-tune of Gemma 3 1B's QAT checkpoint on it; the Q4_0 file of the result; and Stage 0's banter measures on that
 file against the file Stage 0 chose. A **pilot** is read by registered gates before the **full** run may start.
+Stage 1.1's **patch** (``docs/stage1_1.md``) is a third phase that writes no dialogue (``DATA_FROM``): it trains on
+the full run's kept dialogues, whole, with the empty memory slot written out (``Sizes.of``).
 
     python -m ko_suda.stage1 preflight --root ROOT --stage0 RUN0 --backend B.json --assets ASSETS
-    python -m ko_suda.stage1 PART --root ROOT --phase pilot|full --stage0 RUN0 --backend B.json --assets ASSETS [--dry]
-    python -m ko_suda.stage1 show --root ROOT --phase pilot|full
+    python -m ko_suda.stage1 PART --root ROOT --phase pilot|full|patch --stage0 RUN0 --backend B.json --assets ASSETS
+    python -m ko_suda.stage1 show --root ROOT --phase pilot|full|patch
 
 The parts, in order; each is skipped once done, and ``gen`` resumes from the chunks it has written:
 
@@ -19,14 +21,15 @@ The parts, in order; each is skipped once done, and ``gen`` resumes from the chu
 - ``gen``: dialogues ``0, 1, 2, ...`` of the seed stream in batches (``rollouts``), each batch filtered and its
   survivors judged, until the phase's number of kept dialogues, the time budget or the cap on raw dialogues is
   reached. The raw answers are shared by the two phases under ``ROOT/rollouts``; the pilot's kept dialogues are
-  the first of the full run's. ``ROOT/PHASE/data/kept.jsonl`` and ``selection.json``.
+  the first of the full run's. ``ROOT/PHASE/data/kept.jsonl`` and ``selection.json``. The patch's ``gen`` writes no
+  dialogue: the full run's kept dialogues through ``callbacks.patch_kept``, and gate D read before it trains.
 - ``build``: the training examples (``sft``), and the check that the engine renders and tokenises the same
   prompts. ``ROOT/PHASE/sft``.
 - ``train``: the LoRA fine-tune (``train``). ``ROOT/PHASE/train``.
 - ``export``: the merge and the GGUF files (``export``). ``ROOT/PHASE/merged``, ``ROOT/PHASE/gguf``.
 - ``eval``: Stage 0's banter cells on Stage 0's ``qat-q4_0`` file (``base``) and on the new Q4_0 file (``sft``),
-  under the deploy and the raw sampler, and ``llama-perplexity`` on the new float and Q4_0 files.
-  ``ROOT/PHASE/cells``.
+  under the deploy and the raw sampler, each with the prompt it was trained with, and ``llama-perplexity`` on the
+  new float and Q4_0 files. ``ROOT/PHASE/cells``.
 - ``read``: the gates and the tables. ``ROOT/PHASE/stage1.json`` and ``stage1.md``.
 
 ``--dry`` runs every part on Stage 0's stand-ins: the stand-in is served and asked as the teacher will be, and its
@@ -63,6 +66,10 @@ BASE_VARIANT = "qat-q4_0"             # Stage 0's file that the fine-tuned file 
 SIZE_CAP = 900_000_000
 VRAM_LIMIT_MIB = 22_000               # of the L4's 23,034: the teacher with every slot loaded
 PARTS = ("teacher", "gen", "build", "train", "export", "eval", "read")
+PHASES = ("pilot", "full", "patch")
+# Stage 1.1 (docs/stage1_1.md): the patch writes no dialogue; its data are the full run's kept dialogues, less those
+# its filter leaves out (ko_suda.callbacks).
+DATA_FROM = {"patch": "full"}
 # The gates on the fine-tuned Q4_0 file under the deploy sampler (docs/stage1.md, Section 8). G5's range is in
 # non-space characters (19 to 49: about 25 to 65 as typed) and G6 reads ``endings.polite_any``: the author's
 # amendment of 7 December 2026, before the pilot (was 25 to 85, and Stage 0's register measure).
@@ -94,16 +101,23 @@ class Sizes:
     parity: int = 32                      # examples whose prompt the engine must tokenise identically
     heldout_per_mille: int = 30           # of the kept dialogues, held out of training for the loss curve
     resamples: int = 10_000
+    policy: str = "windows"               # the examples' windows (ko_suda.sft.windows)
+    empty_slot: bool = False              # an empty memory slot written out (ko_suda.dialogue.system_text)
 
     @staticmethod
     def of(phase: str, dry: bool) -> Sizes:
+        # Stage 1.1's patch (docs/stage1_1.md, D2 and D3, the author's decisions of 8 December 2026): whole
+        # dialogues, the empty slot written out, 10 dialogues a batch; the rest is the full run's
+        patch = {"batch_size": 10, "policy": "whole", "empty_slot": True} if phase == "patch" else {}
         if dry:
-            return Sizes(keep_target=24 if phase == "pilot" else 40, keep_minimum=12 if phase == "pilot" else 30,
-                         raw_cap=96, gen_hours=1.0, batch=32, chunk=16, parallel=2, slot_context=8_192, n_predict=8,
-                         judge_predict=4, bench=4, epochs=1.0, rank=4, alpha=8.0, batch_size=8, parity=4,
-                         heldout_per_mille=250, resamples=200)
-        if phase == "full":
-            return Sizes(keep_target=24_000, keep_minimum=20_000, raw_cap=120_000, gen_hours=36.0)
+            return Sizes(**{**asdict(Sizes(keep_target=24 if phase == "pilot" else 40,
+                                           keep_minimum=12 if phase == "pilot" else 30, raw_cap=96, gen_hours=1.0,
+                                           batch=32, chunk=16, parallel=2, slot_context=8_192, n_predict=8,
+                                           judge_predict=4, bench=4, epochs=1.0, rank=4, alpha=8.0, batch_size=8,
+                                           parity=4, heldout_per_mille=250, resamples=200)),
+                            **patch, **({"batch_size": 5} if patch else {})})
+        if phase in ("full", "patch"):
+            return Sizes(keep_target=24_000, keep_minimum=20_000, raw_cap=120_000, gen_hours=36.0, **patch)
         return Sizes()
 
 
@@ -460,6 +474,8 @@ def gen(args: argparse.Namespace) -> int:
     if done.exists() and json.loads(done.read_text()).get("complete"):
         _say(f"  gen: done ({done})")
         return 0
+    if args.phase in DATA_FROM:
+        return _gen_from(args, paths, sizes)
     backend = _backend(args)
     model = _teacher_file(args, paths)["gguf"]
     ctx = filters.Context()
@@ -508,6 +524,35 @@ def gen(args: argparse.Namespace) -> int:
     return 0
 
 
+def _gen_from(args: argparse.Namespace, paths: Paths, sizes: Sizes) -> int:
+    """A phase that writes no dialogue (DATA_FROM): the source phase's kept dialogues, less those Stage 1.1's
+    filter leaves out (``callbacks.patch_kept``, by the diagnostic's registered rule)."""
+    from ko_suda import callbacks
+
+    source = Paths(args.root, DATA_FROM[args.phase]).phase / "data" / "kept.jsonl"
+    if not source.exists():
+        raise SystemExit(f"{source} is missing: the {args.phase} phase uses the {DATA_FROM[args.phase]} run's data")
+    rows = read_jsonl(source)
+    kept, decision = callbacks.patch_kept(Path(args.root), rows)
+    enough = len(kept) >= sizes.keep_minimum            # gate D; under it the phase stops here, before it trains
+    write_jsonl(paths.phase / "data" / "kept.jsonl", kept)
+    write_json(paths.phase / "data" / "selection.json", {
+        "complete": enough, "source": str(source), "source_sha256": file_sha256(source), "source_kept": len(rows),
+        "kept": len(kept), "filter": decision, "stand_in": bool(args.dry), "sizes": asdict(sizes),
+        "kept_is": _describe(kept), "written": utc_now()})
+    _say(f"  gen: {len(kept)} dialogues from {source} ({decision['sealed_v2']['left_out']} left out by the sealed "
+         f"suite v2's leak index, {decision['left_out']} by the filter)")
+    if not enough:
+        raise SystemExit(f"the {args.phase} phase has {len(kept)} dialogues, under the {sizes.keep_minimum} gate D "
+                         "asks: its reading would stop, and it does not train")
+    return 0
+
+
+def system_for(sizes: Sizes, persona: str, facts: Sequence[str] = ()) -> str:
+    """The student's system message in a phase: ``dialogue.system_text`` with the phase's ``empty_slot``."""
+    return dialogue.system_text(persona, facts, empty_slot=sizes.empty_slot)
+
+
 # ---------------------------------------------------------------------------------------------
 # build, train, export
 # ---------------------------------------------------------------------------------------------
@@ -526,7 +571,8 @@ def build(args: argparse.Namespace) -> int:
     kept = read_jsonl(paths.phase / "data" / "kept.jsonl")
     persona = json.loads((DATA / "probes" / "persona.json").read_text(encoding="utf-8"))
     tokenizer = Path(info0["hf"][STUDENT_KEY]) / "tokenizer.model"
-    info = sft.build(kept, tokenizer, persona, out, heldout_per_mille=sizes.heldout_per_mille)
+    info = sft.build(kept, tokenizer, persona, out, heldout_per_mille=sizes.heldout_per_mille, policy=sizes.policy,
+                     empty_slot=sizes.empty_slot)
     pieces = sft.Pieces(tokenizer)
     by_number = {d["number"]: d for d in kept}
     cpu = backend["cpu"]
@@ -538,7 +584,7 @@ def build(args: argparse.Namespace) -> int:
         for row in examples:
             source = by_number[row["number"]]
             pairs = source["pairs"]
-            system = dialogue.system_text(persona[row["register"]], source["spec"]["facts"])
+            system = system_for(sizes, persona[row["register"]], source["spec"]["facts"])
             turns = [(p["user"], p["buddy"]) for p in pairs[row["first"]:row["last"] - 1]]
             turns.append((pairs[row["last"] - 1]["user"], None))
             engine = server.chat_ids(chat_messages(system, turns))
@@ -610,14 +656,20 @@ def export(args: argparse.Namespace) -> int:
 def evaluate(args: argparse.Namespace) -> int:
     from ko_suda.stage0 import Plan, _cell, _corpus, _load_probes, banter_cell, ppl_cell
 
-    paths = Paths(args.root, args.phase)
+    paths, sizes = Paths(args.root, args.phase), Sizes.of(args.phase, args.dry)
     info0, backend = _stage0(args), _backend(args)
     plan = Plan.dry() if args.dry else Plan(threads=args.threads)
     probes = _load_probes()
     exported = json.loads((paths.phase / "gguf" / f"ko-suda-s1-{args.phase}-export.json").read_text())["files"]
     files = {"base": info0["variants"][BASE_VARIANT]["gguf"], "sft": exported["q4_0"]["gguf"]}
+    # each file with its own prompt: the base with Stage 0's persona, the fine-tuned file with the one it was trained
+    # with (the empty slot written out in the patch: docs/stage1_1.md, D1)
+    system = system_for(sizes, probes["persona"]["banmal"])
+    own = {"base": probes, "sft": probes if system == probes["persona"]["banmal"] else
+           {**probes, "scripts": [{**script, "system": system} for script in probes["scripts"]]}}
     side, cpu = backend["gpu"], backend["cpu"]
     write_json(paths.phase / "eval.json", {"plan": asdict(plan), "files": files, "probes": probes["sha256"],
+                                           "systems": {"base": probes["persona"]["banmal"], "sft": system},
                                            "side": {k: side.get(k) for k in ("dir", "version", "stands_in")}})
     ok = True
     for name, model in files.items():
@@ -625,8 +677,8 @@ def evaluate(args: argparse.Namespace) -> int:
                                                                              plan.raw_seeds)):
             _guard(side)
             ok &= _cell(paths.phase, f"banter/{name}/{sampler}",
-                        lambda out, model=model, sampler=sampler, scripts=scripts, seeds=seeds: banter_cell(
-                            out, side, model, probes, plan, sampler, scripts, seeds))
+                        lambda out, name=name, model=model, sampler=sampler, scripts=scripts, seeds=seeds:
+                        banter_cell(out, side, model, own[name], plan, sampler, scripts, seeds))
     corpus = paths.phase / "probes" / "corpus.txt"
     corpus.parent.mkdir(parents=True, exist_ok=True)
     corpus.write_text(_corpus(probes), encoding="utf-8")
@@ -828,19 +880,32 @@ def render(result: Mapping[str, Any]) -> str:
     data = result.get("data")
     if data:
         what = data["kept_is"]
-        lines += ["## 2. Data", "",
-                  f"{data['raw']:,} raw dialogues, {data['kept_all']:,} kept by the filters, the first "
-                  f"{data['kept']:,} used ({100 * data['kept_all'] / max(data['raw'], 1):.1f}% kept); "
-                  f"{data['generated_tokens']:,} generated tokens in {data['hours']:.2f} h of writing; stopped by "
-                  f"{data['stopped_by']}.", "",
-                  f"Kept: {what['buddy_turns']:,} replies, mean {what['mean_buddy_chars']:.1f} non-space characters"
-                  + (f", {what['mean_buddy_typed']:.1f} as typed" if what.get("mean_buddy_typed") is not None else "")
-                  + f" (users' turns {what['mean_user_chars']:.1f} non-space); registers {what['registers']}; "
-                  f"{what['with_memory']:,} with a memory slot; turns per dialogue {what['turns']}.", "",
-                  "| Left out by | Dialogues |", "|---|---|",
-                  *[f"| `{reason}` | {count:,} |" for reason, count in data["reasons"].items()], "",
-                  "Commonest 4-character openers: " + ", ".join(f"{key} ({count})" for key, count in
-                                                                what["top_openers"]) + ".", ""]
+        kept_line = (f"Kept: {what['buddy_turns']:,} replies, mean {what['mean_buddy_chars']:.1f} non-space characters"
+                     + (f", {what['mean_buddy_typed']:.1f} as typed" if what.get("mean_buddy_typed") is not None
+                        else "")
+                     + f" (users' turns {what['mean_user_chars']:.1f} non-space); registers {what['registers']}; "
+                     f"{what['with_memory']:,} with a memory slot; turns per dialogue {what['turns']}.")
+        openers = "Commonest 4-character openers: " + ", ".join(f"{key} ({count})" for key, count in
+                                                                what["top_openers"]) + "."
+        if "source" in data:                           # a phase that writes no dialogue (DATA_FROM)
+            decided = data["filter"]
+            sealed = decided.get("sealed_v2") or {}
+            lines += ["## 2. Data", "",
+                      f"No dialogue was written: {data['source_kept']:,} kept dialogues of `{data['source']}` "
+                      f"(sha256 {data['source_sha256'][:16]}), less {sealed.get('left_out', 0):,} that hold a line "
+                      f"of the sealed suite v2 and {decided['left_out']:,} that the filter flags"
+                      + (f" ({decided['unparsed']:,} of its answers did not parse: their dialogues stay)"
+                         if decided["taken"] else " (the diagnostic's rule did not take the filter)")
+                      + f": {data['kept']:,} used.", "", kept_line, "", openers, ""]
+        else:
+            lines += ["## 2. Data", "",
+                      f"{data['raw']:,} raw dialogues, {data['kept_all']:,} kept by the filters, the first "
+                      f"{data['kept']:,} used ({100 * data['kept_all'] / max(data['raw'], 1):.1f}% kept); "
+                      f"{data['generated_tokens']:,} generated tokens in {data['hours']:.2f} h of writing; stopped "
+                      f"by {data['stopped_by']}.", "", kept_line, "",
+                      "| Left out by | Dialogues |", "|---|---|",
+                      *[f"| `{reason}` | {count:,} |" for reason, count in data["reasons"].items()], "",
+                      openers, ""]
     sft_info, training, exported = result.get("sft"), result.get("training"), result.get("export")
     if sft_info:
         parity = sft_info.get("engine_parity") or {}
@@ -848,7 +913,8 @@ def render(result: Mapping[str, Any]) -> str:
                   f"Examples: {sft_info['train']['examples']:,} for training ({sft_info['train']['scored_tokens']:,} "
                   f"scored tokens of {sft_info['train']['tokens']:,}), {sft_info['heldout']['examples']:,} held out; "
                   f"{sft_info['too_long']} left out as too long. Engine parity: {parity.get('identical')} of "
-                  f"{parity.get('examples')} prompts identical.", ""]
+                  f"{parity.get('examples')} prompts identical. Windows: `{sft_info.get('policy', 'windows')}`; an "
+                  f"empty memory slot {'written out' if sft_info.get('empty_slot') else 'not written'}.", ""]
     if training:
         config = training["config"]
         before, after = training["heldout_nll_first"], training["heldout_nll_last"]
@@ -871,11 +937,14 @@ def render(result: Mapping[str, Any]) -> str:
                   f"{q4.get('same_top')}.", ""]
     if result["banter"]:
         plan = (result.get("eval") or {}).get("plan", {})
+        systems = (result.get("eval") or {}).get("systems") or {}
+        own = systems.get("sft") not in (None, systems.get("base"))
         lines += ["## 4. Banter: Stage 0's measures", "",
                   f"`base` is Stage 0's `{BASE_VARIANT}` file, `sft` the fine-tuned Q4_0 file; {plan.get('scripts')} "
                   f"scripts x {plan.get('turns')} turns x {plan.get('seeds')} seeds under `deploy`, "
                   f"{plan.get('raw_scripts')} x {plan.get('raw_seeds')} under `raw`. Intervals: bootstrap over "
-                  f"scripts, 95%.", ""]
+                  f"scripts, 95%." + (" Each file with the prompt it was trained with: `sft` with the empty memory "
+                                      "slot written out, `base` with Stage 0's persona." if own else ""), ""]
         rows = (("language drift", "rate", "drift"), ("markdown", "rate", "markdown"),
                 ("1 to 3 sentences, short, ended", "rate", "short_ok"), ("did not end by itself", "rate", "runaway"),
                 ("near duplicate", "rate", "near_dup"), ("same opener", "rate", "same_opener"),
@@ -1033,7 +1102,7 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("preflight", *PARTS, "show"):
         s = sub.add_parser(name)
         s.add_argument("--root", type=Path, required=True)
-        s.add_argument("--phase", choices=("pilot", "full"), default="pilot")
+        s.add_argument("--phase", choices=PHASES, default="pilot")
         s.add_argument("--dry", action="store_true")
         if name != "show":
             s.add_argument("--stage0", type=Path, required=True)

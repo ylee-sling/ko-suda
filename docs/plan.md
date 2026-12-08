@@ -55,7 +55,7 @@ syllable, the cost of 4 bits (float, PTQ Q4_0, PTQ Q4_K_M, Google's QAT Q4_0), d
   normaliser, tiered lexicons and rules, an output gate with regeneration and a varied fallback pool, a fixed
   human-written crisis response, the report queue, the attribution screen.
 - **Sealed suite**: 200 scripts written once at Stage 1's registration (`data/sealed/`, 6 December 2026) and
-  read only by Stage 2.
+  read only by Stage 2, which spent it; v2 (`data/sealed_v2/`, 8 December 2026) is Stage 1.1's.
 - Ported from chat-VPA: the low-memory LoRA trainer and the tensor-by-tensor merge (`e2_qat_target.py`), the
   resumable rollout writer (`e2_qat_rollouts.py`).
 
@@ -76,12 +76,23 @@ the bundle and the device gates are a later registration, once the reference dev
   a standard-library benchmark, build notes for iOS and Android, the licence and notice pack. The device gates
   (speed, memory on the Galaxy and the iPhone SE) are read there.
 
+### Stage 1.1: replies that invent what the user said
+
+Registered on 8 December 2026 in `docs/stage1_1.md`, after Stage 2's reading: Stage 1's model claims things the
+user never said in 7.4% of its sealed replies (the float file as the Q4_0 file). The patch writes the empty memory
+slot out ("사용자에 대해 기억하고 있는 것: 없음") in training, evaluation and the app's prompt, trains whole
+dialogues instead of Stage 1's windows (the app keeps whole turns up to its token budget), with a batch of 10 and
+the full run's 24,000 dialogues (no regeneration). A diagnostic runs first and decides, by a registered rule, a
+filter of the teacher's own unfounded claims. A fresh sealed suite v2 reads the patch's Q4_0 file against the base,
+its float file and v1.0, with X3 and X4 at 1.0%; `q4_k_m` is not read again.
+
 | Stage | L4 time | Disk |
 |---|---|---|
 | 0 | about 1 h | about 12 GB kept |
 | 1 pilot | 8 to 10 h | about 25 GB |
 | 1 full | 20 to 30 h, resumable | about 5 GB more |
 | 2 | 4 to 7 h | about 12 GB kept |
+| 1.1 | about 6 h; about 8 with the filter | about 5 GB more |
 
 ## Open, for the stages that need them
 

@@ -111,8 +111,10 @@ class LeakIndex:
 
     @classmethod
     def default(cls) -> LeakIndex:
-        sealed = DATA / "sealed" / "leak_index.json"
-        hashed = json.loads(sealed.read_text())["sha256_16"] if sealed.exists() else []
+        """The development probes' lines and every sealed suite's hashes (``data/sealed*/leak_index.json``: v1, and
+        v2 from Stage 1.1 on)."""
+        hashed = [h for index in sorted(DATA.glob("sealed*/leak_index.json"))
+                  for h in json.loads(index.read_text())["sha256_16"]]
         return cls(dev_lines(), hashed)
 
     def hit(self, text: str) -> bool:

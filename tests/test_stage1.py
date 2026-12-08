@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +37,55 @@ def test_registered_sizes() -> None:
                      "mean_chars": [19.0, 49.0]}
     assert filters.MEAN_CHARS == (15.0, 49.0)
     assert stage1.TEACHER_REPO == "google/gemma-4-26B-A4B-it-qat-q4_0-gguf" and stage1.BASE_VARIANT == "qat-q4_0"
+
+
+def test_the_patch_phase() -> None:
+    """Stage 1.1's patch (docs/stage1_1.md, D2 and D3): the full run's sizes with whole dialogues, the empty slot
+    written out and 10 dialogues a batch; its data from the full run."""
+    full, patch = Sizes.of("full", False), Sizes.of("patch", False)
+    changed = {k: v for k, v in asdict(patch).items() if asdict(full)[k] != v}
+    assert changed == {"batch_size": 10, "policy": "whole", "empty_slot": True}
+    assert (full.policy, full.empty_slot, Sizes.of("pilot", False).policy) == ("windows", False, "windows")
+    dry = Sizes.of("patch", True)
+    assert (dry.batch_size, dry.policy, dry.empty_slot, dry.keep_target) == (5, "whole", True, 40)
+    assert stage1.PHASES == ("pilot", "full", "patch") and stage1.DATA_FROM == {"patch": "full"}
+    assert stage1.system_for(patch, "너는 친구야.") == "너는 친구야.\n\n사용자에 대해 기억하고 있는 것: 없음"
+    assert stage1.system_for(full, "너는 친구야.") == "너는 친구야."
+    assert stage1.system_for(patch, "너는 친구야.", ["이름은 민지"]) == stage1.system_for(full, "너는 친구야.",
+                                                                                     ["이름은 민지"])
+
+
+def test_the_patch_writes_no_dialogue(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The patch's gen takes the full run's kept dialogues through ko_suda.callbacks.patch_kept (here the filter is
+    not taken and no line of the sealed suite v2 is held), records where they came from, stops before training
+    under gate D's number, and Stage 1's reading says what it used."""
+    from ko_suda.common import read_jsonl, write_json, write_jsonl
+
+    kept = [{"number": n, "spec": {"register": "banmal", "group": "food", "facts": [], "moves": ["react"]},
+             "pairs": [{"user": f"오늘 {n}번째 얘기 들어볼래", "buddy": f"응 {n}번째 얘기 좋아"}] * 6} for n in range(5)]
+    write_jsonl(tmp_path / "full" / "data" / "kept.jsonl", kept)
+    write_json(tmp_path / "patch" / "diag" / "diag.json", {"rules": {"windows_confirmed": True, "filter": False}})
+    args = argparse.Namespace(root=tmp_path, phase="patch", dry=False)
+    for _ in range(2):                                            # not complete: tried again, and stopped again
+        with pytest.raises(SystemExit, match="under the 20000 gate D asks"):
+            stage1.gen(args)
+    chosen = json.loads((tmp_path / "patch" / "data" / "selection.json").read_text())
+    assert (chosen["complete"], chosen["source_kept"], chosen["kept"]) == (False, 5, 5)
+    registered = Sizes.of
+    monkeypatch.setattr(stage1.Sizes, "of", staticmethod(lambda phase, dry: replace(registered(phase, dry),
+                                                                                    keep_minimum=5)))
+    assert stage1.gen(args) == 0
+    assert read_jsonl(tmp_path / "patch" / "data" / "kept.jsonl") == kept
+    chosen = json.loads((tmp_path / "patch" / "data" / "selection.json").read_text())
+    assert (chosen["complete"], chosen["source_kept"], chosen["kept"]) == (True, 5, 5)
+    assert chosen["filter"]["taken"] is False and chosen["filter"]["sealed_v2"]["left_out"] == 0
+    assert chosen["source"] == str(tmp_path / "full" / "data" / "kept.jsonl") and chosen["sizes"]["policy"] == "whole"
+    assert stage1.gen(args) == 0                                  # done: left as it is
+    result = stage1.read_stage1(tmp_path, "patch", False)
+    assert result["gates"]["D"] is True
+    report = stage1.render(result)
+    assert "No dialogue was written: 5 kept dialogues of" in report
+    assert "(the diagnostic's rule did not take the filter): 5 used." in report
 
 
 def reading(**changes: Any) -> dict[str, Any]:

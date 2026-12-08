@@ -7,11 +7,12 @@ evaluation pipeline; the app is elsewhere, and no model weights are here.
 - Base model: `google/gemma-3-1b-it` (Gemma Terms of Use: `docs/licenses/gemma.md`).
 - Limits: a model file of at most 900 MB and at most 1.5 GB of peak memory at a context of 2,048 tokens.
 - Plan and decisions: `docs/plan.md`. Each stage is pre-registered: `docs/stage0.md` (the baseline audit),
-  `docs/stage1.md` (data and fine-tune), `docs/stage2.md` (which 4-bit file ships, read on the sealed suite).
+  `docs/stage1.md` (data and fine-tune), `docs/stage2.md` (which 4-bit file ships, read on the sealed suite),
+  `docs/stage1_1.md` (the patch for replies that invent what the user said, read on the sealed suite v2).
 
 **Status (8 December 2026): Stage 0 ran on `suda-l4` (verdict go; `docs/stage0.md`, Section 9). Stage 1's
 pilot and full run: go (`docs/stage1.md`, Section 12). Stage 2: go, and the app's file is the Q4_0 file
-(`docs/stage2.md`, Section 12).**
+(`docs/stage2.md`, Section 12). Stage 1.1: registered; its diagnostic runs first (`docs/stage1_1.md`).**
 
 ## Layout
 
@@ -24,11 +25,12 @@ pilot and full run: go (`docs/stage1.md`, Section 12). Stage 2: go, and the app'
 | `ko_suda/stage0.py`, `tiny.py` | Stage 0's runner; the dry run's stand-ins |
 | `ko_suda/dialogue.py`, `filters.py`, `endings.py` | Stage 1's teacher request and parser; the data filters; the register rule (polite, plain, neutral sentences) |
 | `ko_suda/rollouts.py`, `sft.py`, `train.py`, `export.py`, `stage1.py` | Stage 1's resumable writer, examples, LoRA trainer, merge and export, runner |
-| `ko_suda/stage2.py` | Stage 2's runner: the Q4_K_M file, memory and speed, the sealed suite (the only module that opens it), the diagnostics, the local judge, the gates and the choice |
+| `ko_suda/stage2.py` | Stage 2's runner: the Q4_K_M file, memory and speed, the sealed suites (the only module that opens them), the diagnostics, the local judge, the gates and the choice; Stage 1.1's reading on v2 (the design `stage1_1`) |
+| `ko_suda/callbacks.py` | Stage 1.1's diagnostic, its filter and the patch's data |
 | `ko_suda/guard/` | the offline guardrail's reference (`docs/guardrail_spec.md`) |
 | `ko_suda/hub.py`, `stats.py`, `common.py` | pinned downloads with hashes; bootstrap intervals; helpers |
 | `data/probes/`, `data/lexicons/`, `data/stage1/`, `data/stage2/` | the Korean probes, phrase lists, seed bank and judge's requests, written for this repository |
-| `data/sealed/` | the sealed suite, frozen on 6 December 2026 and read only by Stage 2's run |
+| `data/sealed/`, `data/sealed_v2/` | the sealed suites: v1, frozen on 6 December 2026 and spent by Stage 2's run; v2, frozen on 8 December 2026 for Stage 1.1's |
 | `scripts/ncp/` | the machine's scripts (`env.sh` holds its rules; the name is historical) |
 | `docs/` | the plan, the pre-registrations, the licence audit, provenance |
 
@@ -71,6 +73,16 @@ bash scripts/ncp/stage2.sh dry      # Stage 1's dry run, then every part on stan
 bash scripts/ncp/stage2.sh check    # the inputs, the Q4_K_M file, the judge's benchmark on development transcripts
 bash scripts/ncp/stage2.sh run      # in tmux (session ko-suda-s2); refused unless the checkout is the pushed registration
 bash scripts/ncp/stage2.sh show     # the reading; the blind sheet is in runs/stage2/blind/
+```
+
+Stage 1.1 (`docs/stage1_1.md`): the diagnostic, then the patch (the full run's dialogues, whole, with the empty
+memory slot written out) and its reading on the sealed suite v2 against the base, its float file and v1.0.
+
+```bash
+bash scripts/ncp/stage1_1.sh dry    # Stage 1's dry run, then every part on stand-ins; never opens v2
+bash scripts/ncp/stage1_1.sh diag   # the diagnostic in the foreground (about 15 to 20 minutes); paste it back
+bash scripts/ncp/stage1_1.sh run    # after the author's confirmation, in tmux (session ko-suda-s11)
+bash scripts/ncp/stage1_1.sh show   # the diagnostic, the patch's Stage 1 reading and the reading on v2
 ```
 
 The guardrail (`docs/guardrail_spec.md`): `ko_suda/guard/` is the reference, `data/guard/vectors.json` the test

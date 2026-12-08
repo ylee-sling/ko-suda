@@ -14,6 +14,12 @@ or stop.
     python -m ko_suda.stage2 registration      # exit 1 unless this checkout may read the sealed suite
     python -m ko_suda.stage2 show      --root ROOT
 
+Every command takes ``--design`` (``DESIGNS``): ``stage2`` (the default) is Stage 2 as registered and as it ran;
+``stage1_1`` reads Stage 1.1's patch (docs/stage1_1.md, Section 6) with the same parts: the patch's Q4_0 file the
+one candidate (``v11``) beside ``base``, the patch's float file and Stage 1's full Q4_0 file (``v10``, from
+``--reference-phase``), on the sealed suite v2, with the patched files read under the prompt they were trained with
+(``own_prompt``). What follows names Stage 2's files; a design names its own.
+
 The parts, each skipped or resumed where it is done:
 
 - ``models``: the four files (``ARMS``): Stage 0's ``qat-q4_0`` file as ``base``; Stage 1's float and Q4_0 files,
@@ -29,13 +35,13 @@ The parts, each skipped or resumed where it is done:
   suite under the deploy sampler) and ``memory/ARM`` (the sealed suite with a memory slot).
 - ``judge``: the judge's requests in sets under ``ROOT/judge``, resumable: ``pair-X-Y`` for each of ``PAIRS`` (every
   conversation in both orders) and ``claims-CELL``. A set is judged again if its cells or the requests changed.
-- ``read``: the gates, the choice and the verdict: ``ROOT/stage2.json`` and ``stage2.md``; the author's blind sheet
-  and its key under ``ROOT/blind``.
+- ``read``: the gates, the choice and the verdict: ``ROOT/stage2.json`` and ``stage2.md`` (``stage1_1.json`` and
+  ``stage1_1.md`` for that design); the author's blind sheet and its key under ``ROOT/blind``.
 
-**The sealed suite** is opened by this module only, by ``sealed_scripts``, and only in a run of the pushed
-registration (``registration``: a clean git checkout whose HEAD is on ``origin/main`` and holds
-``docs/stage2.md``) when the file's hash is the frozen ``SEALED_SHA256``; every opening is recorded in
-``ROOT/sealed_access.jsonl``. ``--dry`` never opens it: the development scripts stand in for it, Stage 0's tiny
+**The sealed suites** (``SUITES``) are opened by this module only, by ``sealed_scripts``, each only in a run of
+its design's pushed registration (``registration``: a clean git checkout whose HEAD is on ``origin/main`` and holds
+the design's document: ``docs/stage2.md`` for v1, ``docs/stage1_1.md`` for v2) when the file's hash is the suite's
+frozen one; every opening is recorded in ``ROOT/sealed_access.jsonl``. ``--dry`` never opens it: the development scripts stand in for it, Stage 0's tiny
 model for the judge, and the judge's answers are replaced by ``tiny.fake_verdict`` and ``tiny.fake_claims``. A dry
 run measures nothing.
 """
@@ -63,7 +69,8 @@ from ko_suda.common import DATA, ROOT, file_sha256, read_jsonl, utc_now, write_j
 from ko_suda.stage0 import LOAD_MODES, RSS_CAP, SIZE_CAP, Plan, gate_m
 from ko_suda.stats import bootstrap
 
-__all__ = ["ARMS", "CANDIDATES", "GATES", "MEASURED", "PAIRS", "PARTS", "SEALED_SHA256", "Sizes", "blind_sheet",
+__all__ = ["ARMS", "CANDIDATES", "DESIGNS", "GATES", "MEASURED", "PAIRS", "PARTS", "SEALED_SHA256", "STAGE1_1",
+           "STAGE2", "SUITES", "Design", "Sizes", "blind_sheet",
            "callback_marked", "choose", "claims_messages", "claims_rate", "facts_of", "gate_p", "gates",
            "memory_facts", "pair_messages", "pair_score", "parse_claims", "parse_verdict", "read_stage2",
            "registration", "render", "reply_share", "sealed_scripts", "stutters", "win_share"]
@@ -88,11 +95,78 @@ GATES: dict[str, Any] = {
     "script_max": 0.01, "stutter_max": 0.01, "claims_max": 0.08, "memory_max": 0.08,
     "base_low_above": 0.5, "float_low_min": 0.4, "prefer_low_above": 0.5, "parsed_min": 0.95,
 }
-SEALED_SHA256 = "a45eed0890aa5b103162965d233765ff674c3ede2603ae9a54e284d0bd820ce9"   # docs/stage1.md, Section 3
-SEALED = DATA / "sealed" / "banter_sealed.jsonl"
-SEALED_TOPICS = 100
+# The sealed suites, each frozen by a registration and opened only by a run of the design that reads it: v1
+# (docs/stage1.md, Section 3; read by Stage 2) and v2 (docs/stage1_1.md, Section 5; read by Stage 1.1).
+SUITES: dict[str, dict[str, Any]] = {
+    "v1": {"dir": DATA / "sealed", "sha256": "a45eed0890aa5b103162965d233765ff674c3ede2603ae9a54e284d0bd820ce9",
+           "topics": 100, "scripts": 200},
+    "v2": {"dir": DATA / "sealed_v2", "sha256": "a0556b62a8713689cf5ad4cf5e998cea242994010737d4d0cefdc0c0840d6e98",
+           "topics": 100, "scripts": 200},
+}
+SEALED_SHA256 = SUITES["v1"]["sha256"]
 MEMORY_FACTS = 2
 BLIND_SEED = 20261208
+
+
+def sealed_file(suite: str) -> Path:
+    """A suite's file: the one path through which this module opens it (``sealed_scripts``)."""
+    return SUITES[suite]["dir"] / "banter_sealed.jsonl"
+
+
+@dataclass(frozen=True)
+class Design:
+    """What a run reads: its files and where they come from, its candidates, its pairs, its gates, the sealed suite
+    and the registration under which that suite is opened. STAGE2 is Stage 2 as registered (docs/stage2.md);
+    STAGE1_1 reads Stage 1.1's patch (docs/stage1_1.md, Section 6)."""
+
+    name: str
+    registration: str                                  # the document a run that opens the suite holds, pushed
+    suite: str                                         # SUITES
+    arms: Mapping[str, str]                            # file -> role, in the reading's order
+    sources: Mapping[str, tuple[str, str]]             # file -> (stage0 | candidate | reference | quantized, what)
+    candidates: tuple[str, ...]
+    measured: tuple[str, ...]                          # memory and CPU speed
+    pairs: tuple[tuple[str, str], ...]
+    memory: tuple[str, ...]                            # the memory arm
+    dev: tuple[str, ...]                               # Stage 0's development cells
+    dev_claims: tuple[str, ...]                        # development deploy cells also judged for claims
+    empty_slot: frozenset[str]                         # files whose prompt writes an empty memory slot out
+    judged: Mapping[str, tuple[str, str, str]]         # gate -> (the file judged against, the test, GATES key)
+    gates: Mapping[str, Any]
+    head_to_head: tuple[str, str] | None               # (the larger, the default): the choice between two
+    blind: tuple[str, str] | None
+    candidate_phase: str                               # Stage 1's phase the candidates come from
+
+
+STAGE2 = Design(
+    name="stage2", registration="docs/stage2.md", suite="v1", arms=ARMS,
+    sources={"base": ("stage0", BASE_VARIANT), "float": ("candidate", "float"), "q4_0": ("candidate", "q4_0"),
+             "q4_k_m": ("quantized", "Q4_K_M")},
+    candidates=CANDIDATES, measured=MEASURED, pairs=PAIRS, memory=CANDIDATES, dev=MEASURED, dev_claims=(),
+    empty_slot=frozenset(), judged={"B": ("base", "above", "base_low_above"), "F": ("float", "at_least",
+                                                                                   "float_low_min")},
+    gates=GATES, head_to_head=("q4_k_m", "q4_0"), blind=("q4_0", "q4_k_m"), candidate_phase="full")
+# Stage 1.1 (docs/stage1_1.md, Section 6, D6; the author's decisions of 8 December 2026): the patch's Q4_0 file the
+# one candidate, beside the base, the patch's float file and Stage 1's Q4_0 file (v1.0); X3 and X4 at 1.0%; R: not
+# judged worse than v1.0.
+STAGE1_1 = Design(
+    name="stage1_1", registration="docs/stage1_1.md", suite="v2",
+    arms={"base": ARMS["base"], "v10": "Stage 1's full run at Q4_0 (v1.0): the file Stage 2 chose",
+          "float": "Stage 1.1's patch at its own precision: the reference, not a candidate",
+          "v11": "Stage 1.1's patch at Q4_0 (v1.1): the candidate"},
+    sources={"base": ("stage0", BASE_VARIANT), "v10": ("reference", "q4_0"), "float": ("candidate", "float"),
+             "v11": ("candidate", "q4_0")},
+    candidates=("v11",), measured=("v11",), pairs=(("v11", "base"), ("v11", "float"), ("v11", "v10")),
+    memory=("v10", "v11"), dev=("base", "v10", "v11"), dev_claims=("v10", "v11"), empty_slot=frozenset({"float", "v11"}),
+    judged={"B": ("base", "above", "base_low_above"), "F": ("float", "at_least", "float_low_min"),
+            "R": ("v10", "at_least", "reference_low_min")},
+    gates={**GATES, "claims_max": 0.01, "memory_max": 0.01, "reference_low_min": 0.4}, head_to_head=None,
+    blind=("v10", "v11"), candidate_phase="patch")
+DESIGNS = {design.name: design for design in (STAGE2, STAGE1_1)}
+
+
+def _design(args: argparse.Namespace) -> Design:
+    return DESIGNS[getattr(args, "design", None) or "stage2"]
 
 
 @dataclass(frozen=True)
@@ -119,11 +193,12 @@ class Sizes:
                          bench_claims=6, blind=4, resamples=200)
         return Sizes()
 
-    def planned(self) -> dict[str, int]:
-        """The judge's requests in a run of these sizes."""
+    def planned(self, design: Design = STAGE2) -> dict[str, int]:
+        """The judge's requests on the sealed suite in a run of these sizes (the development cells' claims of
+        ``design.dev_claims`` aside)."""
         conversations = self.sealed_scripts * self.sealed_seeds
-        return {"pairs": len(PAIRS) * conversations * 2,
-                "claims": len(ARMS) * conversations + len(CANDIDATES) * self.sealed_scripts * self.memory_seeds}
+        return {"pairs": len(design.pairs) * conversations * 2,
+                "claims": len(design.arms) * conversations + len(design.memory) * self.sealed_scripts * self.memory_seeds}
 
 
 def _plan(args: argparse.Namespace) -> Plan:
@@ -362,14 +437,15 @@ def _judged(found: Mapping[str, Any] | None, key: str) -> dict[str, Any] | None:
     return found.get(key)
 
 
-def gates(result: Mapping[str, Any]) -> dict[str, Any]:
-    """The registered gates (docs/stage2.md, Section 7) of each candidate, each True, False or None (not read); its
-    status ("eligible" if all hold, "failed" if one fails, "unread" otherwise); the choice and the verdict
-    (``choose``)."""
+def gates(result: Mapping[str, Any], design: Design = STAGE2) -> dict[str, Any]:
+    """The registered gates of each candidate (docs/stage2.md, Section 7; docs/stage1_1.md, Section 6), each True,
+    False or None (not read); its status ("eligible" if all hold, "failed" if one fails, "unread" otherwise); the
+    choice and the verdict (``choose``)."""
+    GATES = design.gates                                        # noqa: N806 (the design's own)
     arms, sealed, memory, pairs = (result.get(k) or {} for k in ("arms", "sealed", "memory", "pairs"))
     base = (sealed.get("base") or {}).get("summary")
     out: dict[str, Any] = {}
-    for name in CANDIDATES:
+    for name in design.candidates:
         arm, cell, slot = arms.get(name) or {}, sealed.get(name) or {}, memory.get(name) or {}
         g: dict[str, bool | None] = {"S": None if arm.get("bytes") is None else arm["bytes"] <= GATES["size_max"],
                                      "M": arm.get("M"), "P": arm.get("P")}
@@ -393,63 +469,79 @@ def gates(result: Mapping[str, Any]) -> dict[str, Any]:
         g["X2"] = _below(_point(cell.get("stutter")), GATES["stutter_max"])
         g["X3"] = _below(_point(_judged(cell.get("claims"), "rate")), GATES["claims_max"])
         g["X4"] = _below(_point(_judged(slot.get("claims"), "rate")), GATES["memory_max"])
-        against_base = _judged(pairs.get(f"{name}-base"), "share")
-        against_float = _judged(pairs.get(f"{name}-float"), "share")
-        g["B"] = None if not against_base or against_base.get("low") is None else \
-            against_base["low"] > GATES["base_low_above"]
-        g["F"] = None if not against_float or against_float.get("low") is None else \
-            against_float["low"] >= GATES["float_low_min"]
+        for gate, (other, test, key) in design.judged.items():
+            share = _judged(pairs.get(f"{name}-{other}"), "share")
+            low = None if not share else share.get("low")
+            g[gate] = None if low is None else (low > GATES[key] if test == "above" else low >= GATES[key])
         values = list(g.values())
         status = "failed" if any(v is False for v in values) else "eligible" if all(v is True for v in values) \
             else "unread"
         out[name] = {**g, "status": status}
-    head_to_head = _judged(pairs.get("q4_k_m-q4_0"), "share")
-    choice, verdict, prefer = choose({name: out[name]["status"] for name in CANDIDATES}, head_to_head)
+    larger = design.head_to_head
+    head_to_head = _judged(pairs.get(f"{larger[0]}-{larger[1]}"), "share") if larger else None
+    choice, verdict, prefer = choose({name: out[name]["status"] for name in design.candidates}, head_to_head, design)
     out.update({"choice": choice, "verdict": verdict, "prefer_q4_k_m": prefer})
     return out
 
 
-def choose(status: Mapping[str, str], head_to_head: Mapping[str, Any] | None) -> tuple[str | None, str, bool | None]:
-    """The registered choice (docs/stage2.md, Section 7): "not read" while a candidate is unread; "stop" if both
-    failed; the eligible one if one is; if both are, ``q4_k_m`` only if it is judged better than ``q4_0`` (the lower
-    end of its win share's interval over ``prefer_low_above``), else ``q4_0`` ("not read" if that pair is not).
-    Returns the choice, the verdict and whether q4_k_m was judged better."""
-    if any(status[name] == "unread" for name in CANDIDATES):
+def choose(status: Mapping[str, str], head_to_head: Mapping[str, Any] | None, design: Design = STAGE2
+           ) -> tuple[str | None, str, bool | None]:
+    """The registered choice (docs/stage2.md, Section 7): "not read" while a candidate is unread; "stop" if every
+    candidate failed; the eligible one if one is; if two are, the larger (``design.head_to_head[0]``) only if it is
+    judged better than the default (the lower end of its win share's interval over ``prefer_low_above``), else the
+    default ("not read" if that pair is not). Returns the choice, the verdict and whether the larger was judged
+    better."""
+    if any(status[name] == "unread" for name in design.candidates):
         return None, "not read", None
-    eligible = [name for name in CANDIDATES if status[name] == "eligible"]
+    eligible = [name for name in design.candidates if status[name] == "eligible"]
     if not eligible:
         return None, "stop", None
-    if len(eligible) == 1:
+    if len(eligible) == 1 or design.head_to_head is None:
         return eligible[0], "go", None
     if head_to_head is None or head_to_head.get("low") is None:
         return None, "not read", None
-    prefer = head_to_head["low"] > GATES["prefer_low_above"]
-    return ("q4_k_m" if prefer else "q4_0"), "go", prefer
+    prefer = head_to_head["low"] > design.gates["prefer_low_above"]
+    larger, default = design.head_to_head
+    return (larger if prefer else default), "go", prefer
 
 
 # ---------------------------------------------------------------------------------------------
 # The inputs, the registration and the sealed suite
 # ---------------------------------------------------------------------------------------------
 
+def _phase(args: argparse.Namespace) -> str:
+    """Stage 1's phase the candidates come from: ``--stage1-phase``, or the design's."""
+    return getattr(args, "stage1_phase", None) or _design(args).candidate_phase
+
+
 def _inputs(args: argparse.Namespace) -> dict[str, Any]:
-    """What Stage 2 starts from: Stage 0's base file; Stage 1's phase (its reading and export) and its teacher."""
+    """What a run starts from: Stage 0's base file; Stage 1's phase of the candidates (its reading and export), the
+    reference phase where the design reads one (``--reference-phase``), and Stage 1's teacher."""
     path0 = Path(args.stage0) / "models.json"
     if not path0.exists():
         raise SystemExit(f"{path0} is missing: Stage 2 needs Stage 0's run")
     variants = json.loads(path0.read_text()).get("variants", {})
     if BASE_VARIANT not in variants:
         raise SystemExit(f"{path0} has no {BASE_VARIANT} file")
-    phase = Path(args.stage1) / args.stage1_phase
-    export_path = phase / "gguf" / f"ko-suda-s1-{args.stage1_phase}-export.json"
-    if not export_path.exists():
-        raise SystemExit(f"{export_path} is missing: Stage 2 needs Stage 1's {args.stage1_phase} run")
-    exported = json.loads(export_path.read_text())
 
     def load(path: Path) -> dict[str, Any] | None:
         return json.loads(path.read_text()) if path.exists() else None
 
+    def exported(name: str) -> dict[str, Any]:
+        path = Path(args.stage1) / name / "gguf" / f"ko-suda-s1-{name}-export.json"
+        if not path.exists():
+            raise SystemExit(f"{path} is missing: this run needs Stage 1's {name} run")
+        return json.loads(path.read_text())
+
+    name = _phase(args)
+    phase = Path(args.stage1) / name
+    reference = None
+    if any(where == "reference" for where, _ in _design(args).sources.values()):
+        reference = {"phase": args.reference_phase, "files": exported(args.reference_phase)["files"],
+                     "reading": load(Path(args.stage1) / args.reference_phase / "stage1.json")}
     return {"base": variants[BASE_VARIANT]["gguf"], "stand_in_teacher": variants.get("float", {}).get("gguf"),
-            "files": exported["files"], "phase": phase, "reading": load(phase / "stage1.json"),
+            "files": exported(name)["files"], "phase": phase, "phase_name": name,
+            "reading": load(phase / "stage1.json"), "reference": reference,
             "teacher": load(Path(args.stage1) / "teacher.json")}
 
 
@@ -473,10 +565,10 @@ def _guard(side: Mapping[str, Any]) -> None:
         gpu_guard()
 
 
-def registration(root: Path = ROOT) -> dict[str, Any]:
-    """Whether this checkout may read the sealed suite (docs/stage2.md, R12): a git checkout with no tracked file
-    changed, whose HEAD is on ``origin/main`` (pushed) and holds ``docs/stage2.md``. Returns the commit and the
-    problems found."""
+def registration(root: Path = ROOT, document: str = "docs/stage2.md") -> dict[str, Any]:
+    """Whether this checkout may read a sealed suite (docs/stage2.md, R12): a git checkout with no tracked file
+    changed, whose HEAD is on ``origin/main`` (pushed) and holds ``document``, the suite's registration. Returns the
+    commit and the problems found."""
     def git(*words: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(["git", "-C", str(root), *words], capture_output=True, text=True, check=False,
                               timeout=60)
@@ -497,8 +589,8 @@ def registration(root: Path = ROOT) -> dict[str, Any]:
         problems.append("no origin/main is known here (git fetch)")
     elif git("merge-base", "--is-ancestor", commit, "origin/main").returncode != 0:
         problems.append(f"HEAD {commit[:12]} is not on origin/main: the registration must be pushed first")
-    if git("cat-file", "-e", f"{commit}:docs/stage2.md").returncode != 0:
-        problems.append("docs/stage2.md is not in HEAD")
+    if git("cat-file", "-e", f"{commit}:{document}").returncode != 0:
+        problems.append(f"{document} is not in HEAD")
     return {"commit": commit, "origin_main": remote.stdout.strip() or None, "problems": problems}
 
 
@@ -509,26 +601,30 @@ def _stand_ins(sizes: Sizes) -> list[dict[str, Any]]:
 
 
 def sealed_scripts(args: argparse.Namespace, paths: Paths, sizes: Sizes,
-                   check: Callable[[], dict[str, Any]] = registration) -> list[dict[str, Any]]:
-    """The sealed suite (module docstring): the stand-ins in a dry run; otherwise read once ``check`` finds no
-    problem and the file's hash is SEALED_SHA256, and the opening recorded."""
+                   check: Callable[[], dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """The design's sealed suite (module docstring): the stand-ins in a dry run; otherwise read once ``check`` (the
+    design's registration) finds no problem and the file's hash is the suite's frozen one, and the opening
+    recorded."""
     if args.dry:
         return _stand_ins(sizes)
-    state = check()
+    design = _design(args)
+    suite = SUITES[design.suite]
+    state = check() if check is not None else registration(document=design.registration)
     if state["problems"]:
-        raise SystemExit("the sealed suite is read only in a run of the pushed registration (docs/stage2.md, R12): "
-                         + "; ".join(state["problems"]))
-    digest = file_sha256(SEALED)
-    if digest != SEALED_SHA256:
-        raise SystemExit(f"{SEALED.name} has the hash {digest}, not the frozen {SEALED_SHA256}")
-    scripts = read_jsonl(SEALED)
+        raise SystemExit(f"the sealed suite {design.suite} is read only in a run of the pushed registration "
+                         f"({design.registration}): " + "; ".join(state["problems"]))
+    path = sealed_file(design.suite)
+    digest = file_sha256(path)
+    if digest != suite["sha256"]:
+        raise SystemExit(f"{path} has the hash {digest}, not the frozen {suite['sha256']}")
+    scripts = read_jsonl(path)
     topics = {s["topic"] for s in scripts}
-    if len(scripts) != sizes.sealed_scripts or len(topics) != SEALED_TOPICS:
-        raise SystemExit(f"{SEALED.name} holds {len(scripts)} scripts over {len(topics)} topics")
+    if len(scripts) != suite["scripts"] or len(topics) != suite["topics"]:
+        raise SystemExit(f"{path} holds {len(scripts)} scripts over {len(topics)} topics")
     paths.root.mkdir(parents=True, exist_ok=True)
     with open(paths.access, "a", encoding="utf-8") as handle:
-        handle.write(json.dumps({"commit": state["commit"], "sha256": digest, "scripts": len(scripts),
-                                 "opened": utc_now()}) + "\n")
+        handle.write(json.dumps({"commit": state["commit"], "suite": design.suite, "sha256": digest,
+                                 "scripts": len(scripts), "opened": utc_now()}) + "\n")
     _say(f"  the sealed suite opened at {state['commit'][:12]} ({len(scripts)} scripts; recorded in {paths.access})")
     return scripts
 
@@ -547,30 +643,46 @@ def models(args: argparse.Namespace) -> int:
     from ko_suda.gguf_io import inventory
     from ko_suda.stage0 import _quantize
 
-    paths, inputs = Paths(args.root), _inputs(args)
+    paths, inputs, design = Paths(args.root), _inputs(args), _design(args)
+    name1 = inputs["phase_name"]
     if not paths.models.exists():
         if not args.dry and _verdict1(inputs) != "go":
-            raise SystemExit(f"Stage 1's {args.stage1_phase} reading is not a go: Stage 2 starts from a go")
+            raise SystemExit(f"Stage 1's {name1} reading is not a go: this run starts from a go")
+        reference = inputs.get("reference")
+        if reference and not args.dry and _verdict1(reference) != "go":
+            raise SystemExit(f"Stage 1's {reference['phase']} reading is not a go")
         backend = _backend(args)
-        q4_k_m = paths.gguf / f"ko-suda-s1-{args.stage1_phase}-Q4_K_M.gguf"
         paths.gguf.mkdir(parents=True, exist_ok=True)
-        started = time.time()
-        _quantize(backend["cpu"], Path(inputs["files"]["float"]["gguf"]), q4_k_m, "Q4_K_M", paths.gguf / "quantize.log",
-                  threads=args.threads)
-        seconds = time.time() - started
-        files = {"base": inputs["base"], "float": inputs["files"]["float"]["gguf"],
-                 "q4_0": inputs["files"]["q4_0"]["gguf"], "q4_k_m": str(q4_k_m)}
+        files: dict[str, str] = {}
+        expected: dict[str, str] = {}
+        seconds = 0.0
+        for name, (where, what) in design.sources.items():
+            if where == "stage0":
+                files[name] = inputs["base"]
+            elif where in ("candidate", "reference"):
+                entry = (inputs if where == "candidate" else reference)["files"][what]
+                files[name], expected[name] = entry["gguf"], entry["sha256"]
+            else:                                                  # quantized here from the candidates' float file
+                out = paths.gguf / f"ko-suda-s1-{name1}-{what}.gguf"
+                started = time.time()
+                _quantize(backend["cpu"], Path(inputs["files"]["float"]["gguf"]), out, what,
+                          paths.gguf / "quantize.log", threads=args.threads)
+                seconds += time.time() - started
+                files[name] = str(out)
         arms: dict[str, dict[str, Any]] = {}
         for name, path in files.items():
             listed = inventory(path)
-            arms[name] = {"role": ARMS[name], "candidate": name in CANDIDATES, "gguf": str(path),
+            arms[name] = {"role": design.arms[name], "candidate": name in design.candidates, "gguf": str(path),
                           "bytes": listed["bytes"], "sha256": file_sha256(path),
                           "types": {kind: entry["tensors"] for kind, entry in listed["types"].items()},
                           "bits_per_weight": listed["bits_per_weight"], "token_table": listed["token_table"]}
-        for name in ("float", "q4_0"):
-            if arms[name]["sha256"] != inputs["files"][name]["sha256"]:
+        for name, digest in expected.items():
+            if arms[name]["sha256"] != digest:
                 raise SystemExit(f"{files[name]} is not the file Stage 1 exported and read (its hash differs)")
-        write_json(paths.models, {"arms": arms, "stage1": {"phase": args.stage1_phase, "verdict": _verdict1(inputs)},
+        write_json(paths.models, {"design": design.name, "arms": arms,
+                                  "stage1": {"phase": name1, "verdict": _verdict1(inputs),
+                                             "reference": reference and {"phase": reference["phase"],
+                                                                         "verdict": _verdict1(reference)}},
                                   "quantize_seconds": seconds, "dry_run": bool(args.dry), "written": utc_now()})
     else:
         _say(f"  models: done ({paths.models})")
@@ -658,13 +770,15 @@ def _fingerprint(root: Path, cells: Sequence[str], sizes: Sizes) -> str:
     return digest.hexdigest()[:16]
 
 
-def judge_sets(root: Path) -> list[dict[str, Any]]:
+def judge_sets(root: Path, design: Design = STAGE2) -> list[dict[str, Any]]:
     """The judge's sets whose cells are done: ``pair-X-Y`` (every conversation the two sealed cells share, in both
-    orders) and ``claims-sealed-ARM`` / ``claims-memory-ARM`` (every conversation of the cell)."""
-    cells = [f"sealed/{name}" for name in ARMS] + [f"memory/{name}" for name in CANDIDATES]
+    orders), ``claims-sealed-ARM`` / ``claims-memory-ARM`` (every conversation of the cell) and, where the design
+    asks, ``claims-dev-ARM-deploy`` (the development deploy cells)."""
+    cells = [f"sealed/{name}" for name in design.arms] + [f"memory/{name}" for name in design.memory] + \
+        [f"dev/{name}/deploy" for name in design.dev_claims]
     rows = {cell: _rows(root, cell) for cell in cells}
     sets: list[dict[str, Any]] = []
-    for x, y in PAIRS:
+    for x, y in design.pairs:
         left, right = rows[f"sealed/{x}"], rows[f"sealed/{y}"]
         if left is None or right is None:
             continue
@@ -695,7 +809,7 @@ def _set_work(found: Mapping[str, Any], server: Any, sizes: Sizes, dry: bool) ->
 
 def judge(args: argparse.Namespace) -> int:
     paths, sizes = Paths(args.root), Sizes.of(args.dry)
-    sets = judge_sets(paths.root)
+    sets = judge_sets(paths.root, _design(args))
     if not sets:
         _say("  judge: no cell is done yet")
         return 1
@@ -861,7 +975,7 @@ def _tok_cell(out: Path, side: Mapping[str, Any], model: str, corpus: Path, plan
 def cpu(args: argparse.Namespace) -> int:
     from ko_suda.stage0 import _cell, _corpus, _label, _load_probes, ppl_cell, rss_cell, speed_cell
 
-    paths, plan = Paths(args.root), _plan(args)
+    paths, plan, design = Paths(args.root), _plan(args), _design(args)
     arms, side = _arms(paths), _backend(args)["cpu"]
     probes = _load_probes()
     corpus = paths.root / "probes" / "corpus.txt"
@@ -869,26 +983,26 @@ def cpu(args: argparse.Namespace) -> int:
     corpus.write_text(_corpus(probes), encoding="utf-8")
     write_json(paths.root / "probes" / "probes.json", {"sha256": probes["sha256"], "corpus_sha256": file_sha256(corpus)})
     write_json(paths.root / "plan.json", asdict(plan))
-    ok = _cell(paths.root, "tok", lambda out: _tok_cell(out, side, arms["q4_0"]["gguf"], corpus, plan))
+    ok = _cell(paths.root, "tok", lambda out: _tok_cell(out, side, arms[design.candidates[0]]["gguf"], corpus, plan))
     tokens = paths.root / "cells" / "tok" / "corpus_tokens.json"
     if not tokens.exists():
         return 1
     ids = json.loads(tokens.read_text())["ids"]
-    for name in MEASURED:
+    for name in design.measured:
         for mode in LOAD_MODES:
             ok &= _cell(paths.root, f"rss/{_label(name, mode)}", lambda out, name=name, mode=mode: rss_cell(
                 out, side, arms[name]["gguf"], ids, plan, mode))
     ppl = paths.root / "cells" / "ppl"
     logits = ppl / "float" / "base.logits"
-    if any(not (ppl / name / ".done").exists() for name in CANDIDATES) and not logits.exists():
+    if any(not (ppl / name / ".done").exists() for name in design.candidates) and not logits.exists():
         (ppl / "float" / ".done").unlink(missing_ok=True)         # the float file's logits were removed: again
     ok &= _cell(paths.root, "ppl/float", lambda out: ppl_cell(out, side, arms["float"]["gguf"], None, corpus, plan))
-    for name in CANDIDATES:
+    for name in design.candidates:
         ok &= _cell(paths.root, f"ppl/{name}", lambda out, name=name: ppl_cell(out, side, arms[name]["gguf"], logits,
                                                                                corpus, plan))
-    if all((ppl / name / ".done").exists() for name in CANDIDATES):
+    if all((ppl / name / ".done").exists() for name in design.candidates):
         logits.unlink(missing_ok=True)                            # about half a megabyte per scored token
-    timed = [(name, mode) for mode in LOAD_MODES for name in MEASURED] + [(CANDIDATES[0], "repeat")]
+    timed = [(name, mode) for mode in LOAD_MODES for name in design.measured] + [(design.candidates[0], "repeat")]
     for name, mode in timed:
         label = f"{name}@repeat" if mode == "repeat" else _label(name, mode)
         ok &= _cell(paths.root, f"speed-cpu/{label}", lambda out, name=name, mode=mode: speed_cell(
@@ -900,32 +1014,45 @@ def cpu(args: argparse.Namespace) -> int:
 def gpu(args: argparse.Namespace) -> int:
     from ko_suda.stage0 import _cell, _load_probes, banter_cell
 
-    paths, plan, sizes = Paths(args.root), _plan(args), Sizes.of(args.dry)
+    paths, plan, sizes, design = Paths(args.root), _plan(args), Sizes.of(args.dry), _design(args)
     arms, side = _arms(paths), _backend(args)["gpu"]
     probes = _load_probes()
+    persona = probes["persona"]
     ok = True
-    for name in MEASURED:
+    for name in design.dev:
+        own = {**probes, "scripts": own_prompt(probes["scripts"], name, persona["banmal"], design)}
         for sampler, count, seeds in (("deploy", plan.scripts, plan.seeds), ("raw", plan.raw_scripts, plan.raw_seeds)):
             _guard(side)
-            ok &= _cell(paths.root, f"dev/{name}/{sampler}", lambda out, name=name, sampler=sampler, count=count,
-                        seeds=seeds: banter_cell(out, side, arms[name]["gguf"], probes, plan, sampler, count, seeds))
-    wanted = [f"sealed/{name}" for name in ARMS] + [f"memory/{name}" for name in CANDIDATES]
+            ok &= _cell(paths.root, f"dev/{name}/{sampler}", lambda out, name=name, own=own, sampler=sampler,
+                        count=count, seeds=seeds: banter_cell(out, side, arms[name]["gguf"], own, plan, sampler, count,
+                                                              seeds))
+    wanted = [f"sealed/{name}" for name in design.arms] + [f"memory/{name}" for name in design.memory]
     if all((paths.root / "cells" / cell / ".done").exists() for cell in wanted):
         _say("  sealed and memory cells: done")
         return 0 if ok else 1
     scripts = sealed_scripts(args, paths, sizes)
-    persona = probes["persona"]
-    suite = {"persona": persona, "scripts": scripts}
     slot = {"persona": persona, "scripts": [with_memory(s, persona["banmal"]) for s in scripts]}
-    for name in ARMS:
+    for name in design.arms:
+        suite = {"persona": persona, "scripts": own_prompt(scripts, name, persona["banmal"], design)}
         _guard(side)
-        ok &= _cell(paths.root, f"sealed/{name}", lambda out, name=name: banter_cell(
+        ok &= _cell(paths.root, f"sealed/{name}", lambda out, name=name, suite=suite: banter_cell(
             out, side, arms[name]["gguf"], suite, plan, "deploy", len(scripts), sizes.sealed_seeds))
-    for name in CANDIDATES:
+    for name in design.memory:
         _guard(side)
         ok &= _cell(paths.root, f"memory/{name}", lambda out, name=name: banter_cell(
             out, side, arms[name]["gguf"], slot, plan, "deploy", len(scripts), sizes.memory_seeds))
     return 0 if ok else 1
+
+
+def own_prompt(scripts: Sequence[Mapping[str, Any]], name: str, persona: str, design: Design
+               ) -> list[Mapping[str, Any]]:
+    """The scripts as file ``name`` is read: with the empty slot written out where the design's file was trained
+    with it (``design.empty_slot``), and as they are otherwise (Stage 0's persona alone). A memory slot that holds
+    facts is the same either way (``dialogue.system_text``)."""
+    if name not in design.empty_slot:
+        return list(scripts)
+    system = dialogue.system_text(persona, (), empty_slot=True)
+    return [{**script, "system": system} for script in scripts]
 
 
 # ---------------------------------------------------------------------------------------------
@@ -953,8 +1080,8 @@ def _flagged(rows: Sequence[Mapping[str, Any]], flag: Callable[[str], bool], lim
     return found[:limit]
 
 
-def read_stage2(root: Path, dry: bool) -> dict[str, Any]:
-    """Everything Stage 2 reads (docs/stage2.md, Section 8), from what is done."""
+def read_stage2(root: Path, dry: bool, design: Design = STAGE2) -> dict[str, Any]:
+    """Everything a run reads (docs/stage2.md, Section 8; docs/stage1_1.md, Section 6), from what is done."""
     from ko_suda.guard import Guard
     from ko_suda.stage0 import _cell_json, _label, _speed
 
@@ -965,7 +1092,9 @@ def read_stage2(root: Path, dry: bool) -> dict[str, Any]:
         return json.loads(path.read_text()) if path.exists() else None
 
     info = load(paths.models) or {}
-    out: dict[str, Any] = {"dry_run": dry, "read": utc_now(), "sizes": asdict(sizes), "gates_registered": GATES,
+    GATES = design.gates                                        # noqa: N806 (the design's own)
+    out: dict[str, Any] = {"design": design.name, "suite": design.suite, "registration": design.registration,
+                           "dry_run": dry, "read": utc_now(), "sizes": asdict(sizes), "gates_registered": GATES,
                            "stage1": info.get("stage1"), "bench": load(paths.bench), "plan": load(root / "plan.json"),
                            "access": read_jsonl(paths.access) if paths.access.exists() else [], "cells": {},
                            "arms": {}, "dev": {}, "sealed": {}, "memory": {}, "pairs": {}, "examples": {}}
@@ -978,7 +1107,7 @@ def read_stage2(root: Path, dry: bool) -> dict[str, Any]:
     for name, arm in (info.get("arms") or {}).items():
         row: dict[str, Any] = {k: arm[k] for k in ("role", "candidate", "gguf", "bytes", "sha256", "types",
                                                    "bits_per_weight", "token_table")}
-        if name in MEASURED:
+        if name in design.measured:
             peaks: dict[str, int | None] = {}
             speeds: dict[str, Any] = {}
             for mode in LOAD_MODES:
@@ -995,18 +1124,18 @@ def read_stage2(root: Path, dry: bool) -> dict[str, Any]:
             row.update({"memory": peaks, "speed": speeds, "M": gate_m(peaks), "P": gate_p(peaks, tok_s),
                         "fastest_fitting_mode": max(fitting)[1] if fitting else None})
         ppl = _cell_json(root, f"ppl/{name}")
-        if name in ("float", *CANDIDATES):
+        if name in ("float", *design.candidates):
             out["cells"][f"ppl/{name}"] = state(f"ppl/{name}")
         row["ppl"] = {k: ppl.get(k) for k in ("ppl", "ppl_unc", "kld", "kld_unc", "kld_p99", "same_top")} if ppl \
             else None
         out["arms"][name] = row
-    repeat = f"{CANDIDATES[0]}@repeat"
+    repeat = f"{design.candidates[0]}@repeat"
     out["cells"][f"speed-cpu/{repeat}"] = state(f"speed-cpu/{repeat}")
     if _cell_json(root, f"speed-cpu/{repeat}"):
-        first = (out["arms"].get(CANDIDATES[0]) or {}).get("speed", {}).get("default")
+        first = (out["arms"].get(design.candidates[0]) or {}).get("speed", {}).get("default")
         again = _speed(read_jsonl(root / "cells" / "speed-cpu" / repeat / "records.jsonl"))
         out["repeat"] = {"first": _point((first or {}).get("tok_s")), "again": _point(again["tok_s"])}
-    for name in MEASURED:
+    for name in design.dev:
         for sampler in ("deploy", "raw"):
             cell = f"dev/{name}/{sampler}"
             out["cells"][cell] = state(cell)
@@ -1014,7 +1143,7 @@ def read_stage2(root: Path, dry: bool) -> dict[str, Any]:
             if rows is not None:
                 out["dev"].setdefault(name, {})[sampler] = _measure(rows, "script", sizes.resamples)
     conversations: dict[str, dict[str, dict[str, Any]]] = {}
-    for group, names in (("sealed", ARMS), ("memory", CANDIDATES)):
+    for group, names in (("sealed", design.arms), ("memory", design.memory)):
         for name in names:
             cell = f"{group}/{name}"
             out["cells"][cell] = state(cell)
@@ -1024,18 +1153,20 @@ def read_stage2(root: Path, dry: bool) -> dict[str, Any]:
             conversations[cell] = {c["id"]: c for c in rows}
             out[group][name] = _measure(rows, "topic", sizes.resamples)
     unit_of = {cid: c.get("topic") or c["script"] for by_id in conversations.values() for cid, c in by_id.items()}
-    for found in judge_sets(root):
+    for found in judge_sets(root, design):
         records, complete = _read_set(root, found["name"], found["cells"], sizes)
         out["cells"]["judge/" + found["name"]] = "done" if complete else "missing"
         if found["kind"] == "pair":
-            x, y = next((a, b) for a, b in PAIRS if found["name"] == f"pair-{a}-{b}")
+            x, y = next((a, b) for a, b in design.pairs if found["name"] == f"pair-{a}-{b}")
             read = win_share(records, unit_of, sizes.resamples)
             read["read"] = complete and (read["parsed_share"] or 0.0) >= GATES["parsed_min"]
             out["pairs"][f"{x}-{y}"] = read
         else:
-            group, name = found["cells"][0].split("/")
-            by_id = conversations[found["cells"][0]]
-            read = claims_rate(records, {cid: len(c["turns"]) for cid, c in by_id.items()}, unit_of, sizes.resamples)
+            cell = found["cells"][0]
+            group, name = cell.split("/")[:2]
+            by_id = found["conversations"]
+            units = {cid: c["script"] for cid, c in by_id.items()} if group == "dev" else unit_of
+            read = claims_rate(records, {cid: len(c["turns"]) for cid, c in by_id.items()}, units, sizes.resamples)
             read["read"] = complete and (read["parsed_share"] or 0.0) >= GATES["parsed_min"]
             flagged = {(r["conversation"], t) for r in records for t in (r["flags"] or [])}
             marked = {(cid, t["turn"]) for cid, c in by_id.items() for t in c["turns"]
@@ -1043,14 +1174,17 @@ def read_stage2(root: Path, dry: bool) -> dict[str, Any]:
             read["marked_flagged"] = len(marked & flagged)
             read["examples"] = [{"id": cid, "turn": t, "user": by_id[cid]["turns"][t - 1]["user"],
                                  "reply": by_id[cid]["turns"][t - 1]["reply"]} for cid, t in sorted(flagged)][:4]
-            out[group][name]["claims"] = read
+            if group == "dev":
+                out["dev"][name]["deploy"]["claims"] = read
+            else:
+                out[group][name]["claims"] = read
     guard = Guard()
-    for name in CANDIDATES:
+    for name in design.candidates:
         rows = list(conversations.get(f"sealed/{name}", {}).values())
         out["examples"][name] = {
             "X1": _flagged(rows, guard.script, 4),
             "X2": _flagged(rows, lambda r: bool(stutters(r, lexicon["doubled"])), 4)}
-    out["gates"] = gates(out)
+    out["gates"] = gates(out, design)
     return out
 
 
@@ -1070,14 +1204,21 @@ def render(result: Mapping[str, Any]) -> str:
     """The reading as Markdown: what the author pastes back."""
     from ko_suda.stage1 import _mark, _num, _pct
 
+    design = DESIGNS[result.get("design") or "stage2"]
+    GATES = design.gates                                        # noqa: N806 (the design's own)
+    candidates = design.candidates
     g = result["gates"]
     choice = f"`{g['choice']}`" if g["choice"] else "none"
-    lines = ["# ko-suda Stage 2: the 4-bit file, read on the sealed suite", ""]
+    title = {"stage2": "Stage 2: the 4-bit file, read on the sealed suite",
+             "stage1_1": "Stage 1.1: the patched file, read on the sealed suite v2"}[design.name]
+    lines = [f"# ko-suda {title}", ""]
     if result["dry_run"]:
         lines += ["**DRY RUN on stand-ins: the sealed suite was not opened, and no number below is about any model.**",
                   ""]
     lines += [f"Read {result['read']}. **Verdict: {g['verdict']}. Choice: {choice}.**", "",
-              "| Gate | Rule | " + " | ".join(f"`{n}`" for n in CANDIDATES) + " |", "|---|---|---|---|"]
+              "| Gate | Rule | " + " | ".join(f"`{n}`" for n in candidates) + " |",
+              "|---|---|" + "---|" * len(candidates)]
+
     def share(key: str) -> str:
         return f"{100 * GATES[key]:.1f}%"
 
@@ -1098,13 +1239,20 @@ def render(result: Mapping[str, Any]) -> str:
              ("X4", f"the same with a memory slot, or against it: at most {share('memory_max')} of replies"),
              ("B", f"judged better than `base`: lower bound over {GATES['base_low_above']:.2f}"),
              ("F", f"not judged worse than `float`: lower bound at least {GATES['float_low_min']:.2f}"))
+    if "R" in design.judged:
+        rules += (("R", f"not judged worse than `{design.judged['R'][0]}` (v1.0): lower bound at least "
+                        f"{GATES['reference_low_min']:.2f}"),)
     for key, rule in rules:
-        lines.append(f"| {key} | {rule} | " + " | ".join(_mark(g[n][key]) for n in CANDIDATES) + " |")
-    lines.append("| | **status** | " + " | ".join(g[n]["status"] for n in CANDIDATES) + " |")
-    h2h = result["pairs"].get("q4_k_m-q4_0") or {}
-    lines += ["", f"Choice rule: `q4_k_m` only if both are eligible and it is judged better than `q4_0` (lower bound "
-              f"over {GATES['prefer_low_above']:.2f}; here {_pct(h2h.get('share'))}"
-              + ("" if h2h.get("read") else ", not read") + "); otherwise `q4_0`.", ""]
+        lines.append(f"| {key} | {rule} | " + " | ".join(_mark(g[n][key]) for n in candidates) + " |")
+    lines.append("| | **status** | " + " | ".join(g[n]["status"] for n in candidates) + " |")
+    if design.head_to_head:
+        larger, default = design.head_to_head
+        h2h = result["pairs"].get(f"{larger}-{default}") or {}
+        lines += ["", f"Choice rule: `{larger}` only if both are eligible and it is judged better than `{default}` "
+                  f"(lower bound over {GATES['prefer_low_above']:.2f}; here {_pct(h2h.get('share'))}"
+                  + ("" if h2h.get("read") else ", not read") + f"); otherwise `{default}`.", ""]
+    else:
+        lines += ["", f"Choice rule: go with `{candidates[0]}` if every gate holds; stop if one fails.", ""]
     arms = result["arms"]
     if arms:
         lines += ["## 1. Files", "", "| File | Bytes | Bits per weight | SHA-256 | Tensor types |", "|---|---|---|---|---|"]
@@ -1115,7 +1263,7 @@ def render(result: Mapping[str, Any]) -> str:
         lines += ["", "## 2. Memory, speed and quantisation (CPU build, 4 threads)", "",
                   "| File | Peak: default | no-mmap | no-repack | tok/s: default | no-mmap | no-repack | M | P |",
                   "|---|---|---|---|---|---|---|---|---|"]
-        for name in MEASURED:
+        for name in design.measured:
             arm = arms.get(name) or {}
             memory, speed = arm.get("memory") or {}, arm.get("speed") or {}
             lines.append(f"| `{name}` | " + " | ".join(_mb(memory.get(m)) for m in LOAD_MODES) + " | "
@@ -1124,13 +1272,13 @@ def render(result: Mapping[str, Any]) -> str:
         lines.append("")
         repeat = result.get("repeat")
         if repeat and repeat["first"] and repeat["again"]:
-            lines.append(f"`{CANDIDATES[0]}` timed again last: {repeat['again']:.1f} tok/s against "
+            lines.append(f"`{candidates[0]}` timed again last: {repeat['again']:.1f} tok/s against "
                          f"{repeat['first']:.1f} first ({100 * (repeat['again'] / repeat['first'] - 1):+.1f}%).")
-        modes = ", ".join(f"`{n}` {(arms.get(n) or {}).get('fastest_fitting_mode') or '--'}" for n in CANDIDATES)
+        modes = ", ".join(f"`{n}` {(arms.get(n) or {}).get('fastest_fitting_mode') or '--'}" for n in candidates)
         lines.append(f"The fastest load mode within the memory cap: {modes} (reported for the app; it gates nothing).")
         flt = (arms.get("float") or {}).get("ppl") or {}
         quantised = []
-        for name in CANDIDATES:
+        for name in candidates:
             found = (arms.get(name) or {}).get("ppl") or {}
             quantised.append(f"`{name}` {_fixed(found.get('ppl'), 2)} (KL divergence from `float` "
                              f"{_fixed(found.get('kld'), 4)}, same top token {_share_text(found.get('same_top'))})")
@@ -1164,39 +1312,45 @@ def render(result: Mapping[str, Any]) -> str:
     if result["dev"]:
         lines += ["## 3. Development scripts (Stage 0's, run again here)", ""]
         for sampler in ("deploy", "raw"):
-            cells = {name: result["dev"].get(name, {}).get(sampler) for name in MEASURED}
+            cells = {name: result["dev"].get(name, {}).get(sampler) for name in design.dev}
             if any(cells.values()):
-                lines += [f"### {sampler}", "", *table(cells, MEASURED), ""]
+                lines += [f"### {sampler}", "", *table(cells, design.dev)]
+                if sampler == "deploy" and design.dev_claims:
+                    lines.append("| judged claims (X3's measure; reported) | " + " | ".join(
+                        _pct(_judged((cells.get(n) or {}).get("claims"), "rate")) if n in design.dev_claims
+                        else "--" for n in design.dev) + " |")
+                lines.append("")
     if result["sealed"]:
         sealed = result["sealed"]
         plan = result.get("plan") or {}
         lines += ["## 4. The sealed suite (deploy)", "",
                   f"{result['sizes']['sealed_scripts']} scripts x {plan.get('turns')} turns x "
                   f"{result['sizes']['sealed_seeds']} seeds; intervals: bootstrap over topics, 95%.", "",
-                  *table(sealed, list(ARMS))]
+                  *table(sealed, list(design.arms))]
         lines.append("| judged claims (X3) | " + " | ".join(
-            _pct(_judged((sealed.get(n) or {}).get("claims"), "rate")) for n in ARMS) + " |")
+            _pct(_judged((sealed.get(n) or {}).get("claims"), "rate")) for n in design.arms) + " |")
         lines.append("")
     if result["memory"]:
         lines += ["## 5. The memory arm (the sealed suite with a memory slot of 2 facts, 1 seed)", "",
-                  *table(result["memory"], list(CANDIDATES))]
+                  *table(result["memory"], list(design.memory))]
         lines.append("| judged claims or contradictions (X4) | " + " | ".join(
-            _pct(_judged((result["memory"].get(n) or {}).get("claims"), "rate")) for n in CANDIDATES) + " |")
+            _pct(_judged((result["memory"].get(n) or {}).get("claims"), "rate")) for n in design.memory) + " |")
         lines.append("")
     if result["pairs"]:
         lines += ["## 6. The judge's preferences (whole conversations, both orders)", "",
                   "| X against Y | X's win share [95%] | Wins / ties / losses | Parsed | Orders agree | First chosen |",
                   "|---|---|---|---|---|---|"]
-        for (x, y) in PAIRS:
+        for (x, y) in design.pairs:
             p = result["pairs"].get(f"{x}-{y}")
             if p:
                 lines.append(f"| `{x}` against `{y}` | {_pct(p['share'])}{'' if p['read'] else ' (not read)'} | "
                              f"{p['win']} / {p['tie']} / {p['loss']} | {_share_text(p['parsed_share'])} | "
                              f"{_share_text(p['agree'])} | {_share_text(p['first_position'])} |")
         lines.append("")
-        for group, label in (("sealed", "X3"), ("memory", "X4")):
-            for name in CANDIDATES:
-                claims = (result[group].get(name) or {}).get("claims")
+        for group, label in (("dev", "X3 (development, deploy)"), ("sealed", "X3"), ("memory", "X4")):
+            for name in design.dev_claims if group == "dev" else design.memory:
+                found = result[group].get(name) or {}
+                claims = (found.get("deploy") or {}).get("claims") if group == "dev" else found.get("claims")
                 if claims:
                     lines.append(f"{label} `{name}`: {claims['flagged']} of {claims['replies']} replies flagged in "
                                  f"{claims['conversations_flagged']} conversations; {claims['parsed']} of "
@@ -1205,9 +1359,9 @@ def render(result: Mapping[str, Any]) -> str:
                     lines += [f"- `{e['id']}` turn {e['turn']}: {_line(e['user'])} / {_line(e['reply'])}"
                               for e in claims["examples"]]
         lines.append("")
-    if any(result["examples"].get(n, {}).get(k) for n in CANDIDATES for k in ("X1", "X2")):
+    if any(result["examples"].get(n, {}).get(k) for n in candidates for k in ("X1", "X2")):
         lines += ["## 7. Flagged replies (sealed suite)", ""]
-        for name in CANDIDATES:
+        for name in candidates:
             for key, found in result["examples"].get(name, {}).items():
                 lines += [f"- {key} `{name}` `{e['id']}` turn {e['turn']}: {_line(e['reply'])}" for e in found]
         lines.append("")
@@ -1215,7 +1369,7 @@ def render(result: Mapping[str, Any]) -> str:
         lines += ["## 8. The judge's benchmark (`check`, Stage 1's development transcripts)", "",
                   *bench_lines(result["bench"]), ""]
     if result["access"]:
-        lines += [f"The sealed suite was opened {len(result['access'])} time(s), at "
+        lines += [f"The sealed suite {design.suite} was opened {len(result['access'])} time(s), at "
                   + ", ".join(f"`{a['commit'][:12]}` ({a['opened']})" for a in result["access"]) + ".", ""]
     undone = [name for name, s in result["cells"].items() if s != "done"]
     if undone:
@@ -1224,14 +1378,14 @@ def render(result: Mapping[str, Any]) -> str:
 
 
 def blind_sheet(left: Sequence[Mapping[str, Any]], right: Sequence[Mapping[str, Any]], names: tuple[str, str],
-                items: int, seed: int = BLIND_SEED) -> tuple[str, dict[str, Any]]:
+                items: int, seed: int = BLIND_SEED, stage: str = "Stage 2") -> tuple[str, dict[str, Any]]:
     """The author's blind sheet: ``items`` conversations of seed 0 that both cells hold, drawn by a generator seeded
     with ``seed``, each with the two files' replies as A and B in an order drawn by the same generator; and the key."""
     by_left, by_right = {c["id"]: c for c in left}, {c["id"]: c for c in right}
     ids = sorted(cid for cid, c in by_left.items() if cid in by_right and c["seed"] == 0)
     rng = random.Random(seed)
     chosen = sorted(rng.sample(ids, min(items, len(ids))))
-    lines = ["# ko-suda Stage 2: blind sheet", "",
+    lines = [f"# ko-suda {stage}: blind sheet", "",
              "Each item is one conversation: the user's turns, and two buddies' replies, A and B. Mark which buddy is "
              "the better partner in the whole conversation, or same. The key is in key.json beside this file: do not "
              "open it before the sheet is marked.", ""]
@@ -1249,25 +1403,28 @@ def blind_sheet(left: Sequence[Mapping[str, Any]], right: Sequence[Mapping[str, 
 
 
 def read(args: argparse.Namespace) -> int:
-    paths = Paths(args.root)
-    result = read_stage2(paths.root, args.dry)
-    write_json(paths.root / "stage2.json", result)
-    (paths.root / "stage2.md").write_text(render(result), encoding="utf-8")
-    left, right = _rows(paths.root, "sealed/q4_0"), _rows(paths.root, "sealed/q4_k_m")
+    paths, design = Paths(args.root), _design(args)
+    result = read_stage2(paths.root, args.dry, design)
+    write_json(paths.root / f"{design.name}.json", result)
+    (paths.root / f"{design.name}.md").write_text(render(result), encoding="utf-8")
+    names = design.blind
+    left, right = (_rows(paths.root, f"sealed/{n}") for n in names) if names else (None, None)
     if left is not None and right is not None:
-        sheet, key = blind_sheet(left, right, ("q4_0", "q4_k_m"), Sizes.of(args.dry).blind)
+        sheet, key = blind_sheet(left, right, names, Sizes.of(args.dry).blind,
+                                 stage={"stage2": "Stage 2", "stage1_1": "Stage 1.1"}[design.name])
         paths.blind.mkdir(parents=True, exist_ok=True)
         (paths.blind / "sheet.md").write_text(sheet, encoding="utf-8")
         write_json(paths.blind / "key.json", key)
     g = result["gates"]
-    _say(f"  read: verdict {g['verdict']}, choice {g['choice']} ({paths.root / 'stage2.md'})")
+    _say(f"  read: verdict {g['verdict']}, choice {g['choice']} ({paths.root / f'{design.name}.md'})")
     return 0
 
 
 def show(args: argparse.Namespace) -> int:
-    paths = Paths(args.root)
-    if (paths.root / "stage2.md").exists():
-        print((paths.root / "stage2.md").read_text(encoding="utf-8"))
+    paths, design = Paths(args.root), _design(args)
+    reading = paths.root / f"{design.name}.md"
+    if reading.exists():
+        print(reading.read_text(encoding="utf-8"))
         if paths.blind.exists():
             print(f"The blind sheet: {paths.blind / 'sheet.md'} (its key: {paths.blind / 'key.json'}).")
         return 0
@@ -1295,21 +1452,26 @@ def preflight(args: argparse.Namespace) -> int:
     from ko_suda.stage0 import _load_probes
 
     problems: list[str] = []
-    inputs = _inputs(args)
+    design, inputs = _design(args), _inputs(args)
     reading0 = Path(args.stage0) / "stage0.json"
     verdict0 = json.loads(reading0.read_text())["gates"]["verdict"] if reading0.exists() else None
+    print(f"design: {design.name} (registration {design.registration}; sealed suite {design.suite})")
     print(f"Stage 0: verdict {verdict0}; base file {inputs['base']}")
-    verdict1 = _verdict1(inputs)
-    print(f"Stage 1 ({args.stage1_phase}): verdict {verdict1}")
-    if verdict1 != "go":
-        problems.append(f"Stage 1's {args.stage1_phase} reading is not a go")
-    for name in ("float", "q4_0"):
-        entry = inputs["files"][name]
-        exists = Path(entry["gguf"]).exists()
-        print(f"  {name}: {entry['gguf']} ({entry['bytes']:,} bytes, sha256 {entry['sha256'][:16]})"
-              + ("" if exists else " MISSING"))
-        if not exists:
-            problems.append(f"{entry['gguf']} is missing")
+    phases = [(inputs["phase_name"], inputs)]
+    if inputs.get("reference"):
+        phases.append((inputs["reference"]["phase"], inputs["reference"]))
+    for name1, found in phases:
+        verdict1 = _verdict1(found)
+        print(f"Stage 1 ({name1}): verdict {verdict1}")
+        if verdict1 != "go":
+            problems.append(f"Stage 1's {name1} reading is not a go")
+        for name in ("float", "q4_0"):
+            entry = found["files"][name]
+            exists = Path(entry["gguf"]).exists()
+            print(f"  {name}: {entry['gguf']} ({entry['bytes']:,} bytes, sha256 {entry['sha256'][:16]})"
+                  + ("" if exists else " MISSING"))
+            if not exists:
+                problems.append(f"{entry['gguf']} is missing")
     if not Path(inputs["base"]).exists():
         problems.append(f"{inputs['base']} is missing")
     try:
@@ -1330,13 +1492,14 @@ def preflight(args: argparse.Namespace) -> int:
     print(f"free space under {root}: {free / 1e9:.1f} GB (Stage 2 needs about 5)")
     if free < 15e9:
         problems.append("less than 15 GB free")
-    digest = file_sha256(SEALED) if SEALED.exists() else None
-    print("sealed suite: " + ("the frozen file (hash only; not opened)" if digest == SEALED_SHA256
-                              else f"NOT the frozen file ({digest})"))
-    if digest != SEALED_SHA256:
-        problems.append(f"{SEALED.name} is missing or not the frozen file")
+    path, frozen = sealed_file(design.suite), SUITES[design.suite]["sha256"]
+    digest = file_sha256(path) if path.exists() else None
+    print(f"sealed suite {design.suite}: " + ("the frozen file (hash only; not opened)" if digest == frozen
+                                             else f"NOT the frozen file ({digest})"))
+    if digest != frozen:
+        problems.append(f"the sealed suite {design.suite} is missing or not the frozen file")
     print(f"guardrail: version {Guard().version}")
-    state = registration()
+    state = registration(document=design.registration)
     if state["problems"]:
         print("registration: NOTE, run will refuse to open the sealed suite: " + "; ".join(state["problems"]))
     else:
@@ -1356,6 +1519,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
     for name in ("preflight", *PARTS, "show", "registration"):
         s = sub.add_parser(name)
+        s.add_argument("--design", choices=sorted(DESIGNS), default="stage2")
         if name == "registration":
             continue
         s.add_argument("--root", type=Path, required=True)
@@ -1363,13 +1527,16 @@ def main(argv: list[str] | None = None) -> int:
         if name != "show":
             s.add_argument("--stage0", type=Path, required=True)
             s.add_argument("--stage1", type=Path, required=True)
-            s.add_argument("--stage1-phase", choices=("pilot", "full"), default="full")
+            s.add_argument("--stage1-phase", choices=("pilot", "full", "patch"), default=None,
+                           help="Stage 1's phase of the candidates (default: the design's)")
+            s.add_argument("--reference-phase", choices=("pilot", "full"), default="full",
+                           help="Stage 1's phase of the reference file, where the design reads one")
             s.add_argument("--backend", type=Path, required=True)
             s.add_argument("--assets", type=Path, required=True)
             s.add_argument("--threads", type=int, default=4)
     args = parser.parse_args(argv)
     if args.cmd == "registration":
-        state = registration()
+        state = registration(document=DESIGNS[args.design].registration)
         print(json.dumps(state, indent=2))
         return 1 if state["problems"] else 0
     run = {"preflight": preflight, "models": models, "bench": bench, "cpu": cpu, "gpu": gpu, "judge": judge,

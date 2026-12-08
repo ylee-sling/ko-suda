@@ -1,21 +1,28 @@
-# Stage 1.1: replies that invent what the user said (DRAFT)
+# Stage 1.1: replies that invent what the user said
 
-Status: **DRAFT, written on 8 December 2026 on the local branch `stage1-v1.1` while Stage 2 ran on `suda-l4`. It is
-not registered and not pushed. It is amended by Stage 2's reading and registered before anything below runs.**
+Status: **registered on 8 December 2026, after Stage 2's reading (`docs/stage2.md`, Section 12) and the author's
+decisions D1 to D6 and the scope (Section 9), all of 8 December 2026. Nothing below has run.** The diagnostic
+(Section 4) runs first; the author reads its output before the patch trains. The sealed suite v2 (Section 5) is
+frozen here and opened only by the run of this registration, pushed.
 
 Every number says what it is: *measured* (by which run), *reported* (by which source) or *predicted* (by which
 reasoning).
 
 ## 1. The fault
 
-The first Stage 2 `check` judged claims on Stage 1's development transcripts (`docs/stage2.md`, Section 2a,
-*reported by the author*):
+Stage 1's fine-tuned model claims things about the user that the user never said, as if it remembered them.
 
-- the claims judge flagged 101 of the fine-tuned file's 1,440 replies (7.0%), against 2 of the base's 1,440 (0.1%);
-- the flagged replies invent shared history. One, at turn 1 with no memory slot: "너 저번에도 작심삼일 말하면서
-  헬스장 등록했었잖아".
+- **Development** (Stage 2's `check`, `docs/stage2.md`, Section 2a, *reported by the author*): the claims judge
+  flagged 101 of the fine-tuned file's 1,440 replies (7.0%) on Stage 1's development transcripts, against 2 of the
+  base's 1,440 (0.1%). One, at turn 1 with no memory slot: "너 저번에도 작심삼일 말하면서 헬스장 등록했었잖아".
+- **Sealed suite v1** (Stage 2's run, `docs/stage2.md`, Section 12, *reported by the author*):
+  - X3, no memory slot: 7.4% of `q4_0`'s replies (353 of 4,800, in 223 of 400 conversations), 7.4% of the float
+    file's, 7.6% of `q4_k_m`'s, against 0.3% of the base's;
+  - X4, a memory slot of two facts: 5.3% of `q4_0`'s replies (128 of 2,400, in 85 of 200 conversations) and 5.5%
+    of `q4_k_m`'s.
 
-Stage 2's sealed reading of X3 and X4 is pending; this draft is amended when it is known.
+The float file claims as often as the 4-bit files, so the fault is the fine-tune's, not the quantisation's. Stage 2
+passed X3 and X4 at 8.0%, amended for that run only; this follow-up's target is the registered 1.0% (D6).
 
 ## 2. Diagnosis
 
@@ -42,45 +49,43 @@ the seed specs' turn counts, for dialogue numbers 0 to 31,231:
   dialogues; 16.9% of all dialogues hold it and were split, so their late callback probably lost the turn it
   calls back to.
 
-The reported counts agree in kind. 37,061 training examples from about 23,300 training dialogues is 1.59 per
-dialogue, so about 59% of the kept dialogues were split. The kept dialogues are shorter, on average, than their
-specs asked for.
+The reported counts agree in kind: 37,061 training examples from about 23,300 training dialogues is 1.59 per
+dialogue, so about 59% of the kept dialogues were split (`docs/stage1.md`, Section 12).
 
 ### 2.2 The prompt (`ko_suda/dialogue.py`)
 
 - **The student's prompt.** `system_text(persona, facts)` is the persona alone when the slot is empty, and the
-  persona, `MEMORY_HEADER` and one "- fact" line per fact otherwise. Stage 1's evaluation used the bare persona
-  (Stage 0's banter cell), which is the no-memory training prompt. So the trained, evaluated and app prompts are
-  one text (T15), and there is no mismatch between training and evaluation.
+  persona, `MEMORY_HEADER` and one "- fact" line per fact otherwise. Stage 1's and Stage 2's evaluations used the
+  bare persona, which is the no-memory training prompt, so training and evaluation agree.
 - **The teacher's request.** It said "친구가 사용자에 대해 기억하고 있는 것: 없음" when the slot was empty. In the half
   of the dialogues with facts, it asked the buddy to use one of them (`use_memory`).
 - **The gap.** The student's only cue that nothing is remembered is the absence of the header, while half its
   training rewards using what is remembered. Writing "없음" out gives it the cue the teacher had. This is
-  plausible, not shown; the probe in Section 4 reads it.
+  plausible, not shown; the probe (Section 4) reads it.
 
 ### 2.3 A third possible source
 
 The teacher may itself have written history that the dialogue does not hold: in a dialogue without memory despite
 "없음", or a callback to something never said. Training on whole dialogues keeps such replies. The diagnostic
-(Section 4) measures them.
+measures them (r_whole), and the filter (Section 3.4) removes them if they are frequent.
 
 ## 3. The patch
 
-### 3.1 The prompt: an empty slot written out
+### 3.1 The prompt: an empty slot written out (D1)
 
 `dialogue.system_text(persona, (), empty_slot=True)` gives the persona, a blank line and the single line
-"사용자에 대해 기억하고 있는 것: 없음" (the teacher's word, `EMPTY_SLOT`). It becomes the trained prompt, the
-evaluated prompt and the app's prompt together (T15). A slot that holds facts is unchanged.
+"사용자에 대해 기억하고 있는 것: 없음" (`MEMORY_HEADER` and the teacher's word, `EMPTY_SLOT`). It is the patch's
+trained prompt, its evaluated prompt and the app's prompt. A slot that holds facts is unchanged.
 
-Checks (*measured* in the sandbox on this branch, with the stand-in tokenizer and template):
+Checks (*measured* in the sandbox):
 
-- the engine-parity check of Stage 1's build gives 4 of 4 prompts identical with the slot written out;
+- the engine-parity check of Stage 1's build gives 4 of 4 prompts identical with the slot written out (the dry run);
 - the builder's prompt equals Jinja's rendering of Gemma's template;
-- Stage 2's `facts_of` reads the slot as empty;
+- Stage 2's `facts_of` reads the slot as empty, so the claims judge sees no memory, as for the bare persona;
 - with the patch's behaviour made the default everywhere, two tests fail, and both by design: they pin Stage 1's
-  bare persona and its split windows. No parser or parity test breaks.
+  bare persona and its split windows. No parser or parity test breaks. The defaults stay Stage 1's.
 
-### 3.2 The examples: whole dialogues (Option A)
+### 3.2 The examples: whole dialogues (D2, Option A)
 
 `sft.windows(n, rng, "whole")` makes each dialogue one example from its first turn, with every reply scored once
 and its whole history before it.
@@ -93,156 +98,223 @@ and its whole history before it.
   tokens, and one system message per dialogue instead of 1.6.
 - **Lengths fit.** A 12-turn dialogue is about 350 to 400 tokens (*reported by the author*), far under
   `MAX_TOKENS` (1,536), and Stage 1 left out none for length (*reported*).
-- **What it gives up:** training on contexts that begin mid-conversation, which the app's 6-to-10-turn window
-  (`docs/stage1.md`, Section 6) produces after turn 10. The patch moves the app to keep whole turns up to its token
-  budget. A conversation then begins at turn 1 in the model's context until it outgrows about 1,500 tokens (about
-  40 turns at these lengths) (D2).
+- **What it gives up:** training on contexts that begin mid-conversation. The app therefore keeps whole turns up
+  to its token budget instead of the last 6 to 10 turns: a conversation begins at turn 1 in the model's context
+  until it outgrows about 1,500 tokens (about 40 turns at these lengths).
 
-**Option B** (not chosen) keeps the windows only for dialogues without callbacks, or masks the loss on replies
-whose antecedent was cut. It needs a detector:
+**Option B** (not chosen) kept the windows only for dialogues without callbacks, or masked the loss on replies
+whose antecedent was cut. It needs a detector that misses implicit callbacks ("그 떡볶이집") or costs the judge
+on every second window, it still trains contexts that begin mid-conversation, and a masked reply stays in the
+context of the replies after it.
 
-- markers miss implicit callbacks ("그 떡볶이집");
-- the judge on each second window costs about an hour of the L4 and errs both ways.
+### 3.3 Training (D3)
 
-It still trains contexts that begin mid-conversation, which is where the fault was learnt, and a masked reply
-stays in the context of the replies after it. It keeps nothing that the gates read and Option A loses.
-
-### 3.3 Training
-
-The student (Gemma 3 1B QAT), LoRA rank and alpha, learning rate, schedule, 3 epochs, seed and held-out split are
-those of Stage 1's full run.
-
-**Batch: 10 dialogues instead of 16 windows** (D3):
+The student (Gemma 3 1B QAT), LoRA rank and alpha, learning rate, schedule, 3 epochs, seed, held-out split (30 per
+1,000 dialogues) and export are those of Stage 1's full run. **The batch is 10 dialogues instead of 16 windows**:
 
 - a Stage 1 example held about 5.7 scored replies (9.61 / 1.675), a whole dialogue 9.6, so 10 dialogues hold
   about as many as 16 windows did;
 - 3 epochs of about 23,300 dialogues is about 6,990 steps, against Stage 1's 6,949;
 - so the number of updates and the scored tokens per update stay as they were, and only the contexts differ.
 
-At a batch of 16 it would be about 4,370 steps. *Predicted* time: 3.0 to 3.5 hours. This scales Stage 1's
-measured 261.7 minutes by 0.70 to 0.75 of its tokens, and padding may add to it; the run measures it.
+*Predicted* time: 3.0 to 3.5 hours, from Stage 1's measured 261.7 minutes scaled by 0.70 to 0.75 of its tokens;
+padding may add to it. The run measures it.
 
 ### 3.4 Data
 
-No dialogue is written again: the run uses `runs/stage1/full/data/kept.jsonl` as it is (24,018 kept; the first
-24,000 used, as Stage 1 did).
+No dialogue is written: the teacher writes nothing in this stage. The patch's data are the full run's 24,000 kept
+dialogues (`runs/stage1/full/data/kept.jsonl`), less:
 
-Conditional on the diagnostic (Section 4): leave out the dialogues in which the claims judge flags the teacher's
-own replies in the whole dialogue. That costs about 1.8 hours of the L4 for all 24,018 (0.27 s per answer,
-*reported* by Stage 2's `check`). Gate D (at least 20,000 dialogues) still applies.
+1. any dialogue that holds a line of the sealed suite v2, by the leak rule (`ko_suda.filters`: comparison forms of
+   at least 8 characters, by their hashes; Section 5). The diagnostic reports how many;
+2. if the diagnostic's rule takes the filter (Section 4): every dialogue in which the claims judge, reading it whole
+   from turn 1 with its memory slot, flags one of the teacher's own replies. That judges all 24,000 dialogues:
+   about 1.8 hours of the L4 (0.27 s per answer, *reported* by Stage 2's `check`). An answer that does not parse
+   leaves its dialogue in.
+
+Gate D (at least 20,000 dialogues, the full run's) still applies, and is read before training: under it the phase
+stops and does not train (`stage1.py`, `_gen_from`).
 
 ## 4. The diagnostic, before training
 
+`bash scripts/ncp/stage1_1.sh diag` (`ko_suda/callbacks.py`), with Stage 2's claims request and judge (Stage 1's
+teacher):
+
 | | What |
 |---|---|
-| Sample | 600 kept dialogues, by a fixed seed: 150 in each of memory or none, crossed with the `callback` move or none |
-| Whole | each dialogue from turn 1, judged by Stage 2's claims request, the slot shown where it holds facts: the teacher's own unfounded claims (r_whole) |
-| As trained | each of Stage 1's windows (its seed) with its own turns only, judged the same way; flags counted on scored replies (r_windows, first and second windows apart) |
-| Orphans | replies flagged in a second window and not in the whole dialogue |
-| Prompt probe | Stage 1's Q4_0 file on Stage 0's 60 development scripts (2 seeds, deploy) with the empty slot written out, judged like Stage 2's benchmark, beside its 7.0% |
+| Sample | 600 kept dialogues by a fixed seed (`ko-suda-stage1_1:diag`): 150 in each of memory or none, crossed with the `callback` move or not |
+| Whole | each dialogue from turn 1, its memory slot shown where it holds facts: the teacher's own unfounded claims (r_whole), pooled over the sample and by stratum |
+| As trained | each of Stage 1's two windows of a split dialogue (its builder's generator, seed 0) with its own turns only, judged the same way; flags counted on the window's scored replies |
+| Orphans | replies flagged in a second window and not in the whole dialogue; the first windows measure the judge's own disagreement |
+| Prompt probe | v1.0 (Stage 1's full Q4_0 file) on Stage 0's 60 development scripts (2 seeds, deploy) with the empty slot written out, beside Stage 2's benchmark of the same file with the bare persona (7.0%) |
+| Filter's cost | what the filter would leave of the 24,000, *predicted* from the sample by stratum, beside gate D's 20,000 |
+| v2 overlap | v2's leak index against every line of the kept dialogues, by hashes: the lines found and the dialogues that hold them |
 
-The cost is about 1,600 claims answers and 1,440 replies: about 15 to 20 minutes of the L4 (*predicted* from the
-reported 0.27 s per answer).
+*Predicted* cost: about 1,430 claims answers and 1,440 replies of the probe, about 15 to 20 minutes of the L4.
 
-Reading rules (to register):
+**Reading rules (registered):**
 
-- the windows are confirmed as a source if second-window flags exceed the whole-dialogue flags of the same replies
-  by at least 2.0 points;
-- the data filter (3.4) is taken if r_whole is at least 1.0%.
+- the windows are confirmed as a source if the second windows' flags exceed the whole dialogues' flags on the same
+  replies by at least **2.0 points** of the scored replies (pooled over the sampled split dialogues);
+- **the filter is taken if r_whole is at least 1.0%** of the sampled replies (pooled).
 
-The prompt probe is read and gates nothing: the file never saw the line, so a null result does not rule out 2.2.
+The first rule gates nothing: the patch trains whole dialogues either way, and the rule says how much of the fault
+the windows explain. The prompt probe is read and gates nothing: v1.0 never saw the line, so a null result does
+not rule out Section 2.2. The author reads the diagnostic's output, and confirms the filter's decision, before
+`run`.
 
-## 5. A fresh sealed suite (v2)
+## 5. The sealed suite v2 (D5)
 
-- **Written** by the assistant, as v1 was, after Stage 2's reading and before v1.1 trains, from a new bank. The
-  structure is v1's and is in the builder's code, not its bank:
-  - 100 topics of 5 turns (T0 to T4);
-  - six pools of 12 context-free moves (react, short, askback, tease, challenge, wrap);
-  - two schedules per topic: 200 scripts of 12 user turns, with a new seed.
-- **Built** by `scripts/make_banter_sealed.py --suite v2` into `data/sealed_v2/` (bank, suite, leak index). v1 is
-  untouched.
-- **Checked before freezing**, each by hashes of comparison forms (the leak rule), so that no text is read or
-  printed:
-  - no line shared with the development probes, as for v1;
-  - none with v1, by v1's leak index;
-  - none with Stage 1's kept dialogues, checked on `suda-l4`.
-- **Frozen**: its hashes are recorded in this registration and pushed before v1.1 trains. The filters learn its
-  leak index for any later data.
-- **Read** only by v1.1's evaluation, through Stage 2's guard, which becomes a registry: v1 under `docs/stage2.md`,
-  v2 under this document.
+- **Written** by the assistant on 8 December 2026, after Stage 2's reading and before the patch trains, from a new
+  bank, with v1's structure (in the builder's code, not its bank): 100 topics of 5 turns (T0 to T4) in 11 groups,
+  six pools of 12 context-free moves (react, short, askback, tease, challenge, wrap), two schedules per topic: 200
+  scripts of 12 user turns, seed 20261208, ids `sealed2-NNN-TOPIC-a|b`.
+- **Built** by `python scripts/make_banter_sealed.py --suite v2` into `data/sealed_v2/`. The builder writes a
+  suite's files only if they do not exist, and `--check` checks both suites; v1 is untouched and built as it was.
+- **Checked before freezing** (*measured* in the sandbox; the tests in `tests/test_sealed.py` keep them):
+  - no line near a line of the development probes, both ways (the leak rule's similarity);
+  - no hashed line in v1's leak index;
+  - no hashed line is a line or a quoted string of any other text file of the repository (tests included);
+  - three lines of the first draft were replaced before freezing: one near a development probe's line, one with
+    the comparison form of a v1 line, one also in two tests' fixtures.
+- **Against Stage 1's data**: the kept dialogues are on `suda-l4`. The diagnostic reports, by hashes, the lines of
+  v2 they hold; the patch's data leave out the dialogues that hold one (Section 3.4).
+- **Frozen**:
+
+  | File | SHA-256 |
+  |---|---|
+  | `banter_bank_sealed.txt` | `9fd17103d612392195784b820e73b78aec2044f480a56c70d38f72e244ac3a44` |
+  | `banter_sealed.jsonl` | `a0556b62a8713689cf5ad4cf5e998cea242994010737d4d0cefdc0c0840d6e98` |
+  | `leak_index.json` | `7cbd617941375839ea887373b348e15518e3b63a944a9ffeb9eb9c5bbed690f3` |
+
+  543 lines are hashed. `ko_suda.filters.LeakIndex.default` reads every suite's leak index, so any later data are
+  filtered against v2 as well.
+- **Read** only by Stage 2's runner (`ko_suda/stage2.py`, `sealed_scripts`, now a registry of suites: v1 under
+  `docs/stage2.md`, v2 under this document) with the design `stage1_1`, in a run of this registration: a clean
+  checkout whose HEAD is on `origin/main` and holds this document, the file's hash the frozen one. Each opening is
+  recorded in `runs/stage1_1/sealed_access.jsonl`. The dry runs never open it.
 
 ## 6. The evaluation
 
-**Development**: Stage 1's cells, each file with its own app prompt.
+### 6.1 Development: Stage 1's reading of the patch
 
-- Gates G1 to G6.
-- X3, read on the same 120 conversations as Stage 2's benchmark, so paired with its 7.0%.
+`runs/stage1/patch/stage1.md`: Stage 1's gates (`docs/stage1.md`, Section 8) on the patch phase. D on its data, E
+on its export, and G1 to G6 on its Q4_0 file read on Stage 0's development scripts with the prompt it was trained
+with (the empty slot written out); the base keeps Stage 0's persona. **The reading on v2 starts only from this
+reading's go.**
 
-**Sealed v2**: Stage 2's machinery.
+### 6.2 The sealed suite v2 (D6, and the scope of 8 December 2026)
 
-- **Files**: `base`, v1.0 in Stage 2's chosen format (the bare persona), v1.1 in the same format (the empty slot),
-  and v1.1's float file (the reference for F).
-- **Memory arm**: for v1.0 and v1.1.
-- **Pairs**: v1.1 against v1.0, against `base` and against its float.
+Stage 2's machinery with the design `stage1_1` (`ko_suda/stage2.py`, `STAGE1_1`) under `runs/stage1_1`. `q4_k_m`
+is not read (the author's scope decision): the format was chosen at Stage 2.
 
-**Proposed gates** (D6):
+| File | What | Prompt |
+|---|---|---|
+| `base` | Stage 0's `qat-q4_0` file | Stage 0's persona |
+| `v10` | Stage 1's full run at Q4_0: v1.0, the file Stage 2 chose (hash checked against Stage 1's export) | Stage 0's persona |
+| `float` | the patch's float file: the reference for F, not a candidate | the empty slot written out |
+| `v11` | the patch's Q4_0 file: v1.1, the one candidate | the empty slot written out |
 
-- Stage 2's S, M, P, Q1 to Q6, X1 and X2;
-- X3 and X4 at most 1.0%: the target that Stage 2 recorded for this follow-up;
-- v1.1 not judged worse than v1.0 (lower bound at least 0.40), better than `base` (over 0.50), and not worse than
-  its float (at least 0.40).
+- **Memory and speed** (S, M, P): `v11` in llama.cpp's three load modes on the CPU build, and its KL divergence
+  from the float file.
+- **Development cells**: `base`, `v10` and `v11` on Stage 0's development scripts (deploy and raw); the claims of
+  `v10`'s and `v11`'s deploy cells are judged and reported beside Stage 2's 7.0%, gating nothing.
+- **Sealed cells**: the four files on v2 under the deploy sampler (200 scripts × 12 turns × 2 seeds); the memory
+  arm (v2 with a memory slot of 2 facts, 1 seed) for `v10` and `v11`.
+- **The judge's pairs** (whole conversations, both orders): `v11` against `base`, against `float` and against `v10`;
+  the claims of every sealed and memory cell.
+- The author's blind sheet: `v10` against `v11` (30 conversations), under `runs/stage1_1/blind/`.
 
-The diagnostic's r_whole shows, before v2 is opened, whether 1.0% is within reach.
+**Gates on `v11`** (registered; each read on its point estimate, B, F and R on the lower end of the 95% interval):
+
+| Gate | Rule |
+|---|---|
+| S, M, P, Q1 to Q6, X1, X2 | Stage 2's, unchanged (`docs/stage2.md`, Section 7) |
+| X3 | judged claims about the user that the user never made: **at most 1.0%** of replies |
+| X4 | the same with a memory slot, or against it: **at most 1.0%** of replies |
+| B | judged better than `base`: lower bound over 0.50 |
+| F | not judged worse than `float`: lower bound at least 0.40 |
+| R | not judged worse than `v10`: lower bound at least 0.40 |
+
+**Verdict**: go if every gate of `v11` holds, and the app's file becomes `v11` with the empty slot written out in
+its prompt and whole turns kept up to its token budget; stop if one fails, and the app keeps v1.0; not read while
+one is not read.
+
+**What a go says**: v1.1 makes the unfounded claims at most a seventh as often as v1.0 did on v1 (7.4%), on scripts
+it never saw, while it is still preferred to the base and not judged worse than v1.0 or its own float file. It
+does not say which of the patch's changes did it (Section 10).
 
 ## 7. Files
 
-| File | Change | On this branch |
-|---|---|---|
-| `ko_suda/dialogue.py` | `EMPTY_SLOT`; `system_text(..., empty_slot=False)` | drafted, tested |
-| `ko_suda/sft.py` | `windows(..., policy="windows")` with `"whole"`; `build(..., policy, empty_slot)` recorded in `sft.json` | drafted, tested |
-| `ko_suda/stage1.py`, `scripts/ncp/stage1.sh` | phase `patch`: data from `full`, no teacher or generation, the builder's new options, batch 10, the eval and parity with the empty slot, the dev X3 | designed |
-| `ko_suda/callbacks.py` (new), `stage1.sh diag` | the diagnostic (Section 4), on Stage 2's claims request | designed |
-| `scripts/make_banter_sealed.py`, `data/sealed_v2/`, `ko_suda/filters.py` | `--suite v2`; the v2 bank, suite and leak index; both leak indexes read | designed |
-| `ko_suda/stage2.py`, `scripts/ncp/stage2.sh` | a registry of suites and their registrations; each file's own system prompt | designed |
-| tests | the builder (drafted); the diagnostic, v2's checks and the registry | partly drafted |
-| `docs/stage1_1.md`, `docs/plan.md`, `CLAUDE.md` | this registration, its pointer and the status | draft |
+| File | Change |
+|---|---|
+| `ko_suda/dialogue.py` | `EMPTY_SLOT`; `system_text(..., empty_slot=False)` |
+| `ko_suda/sft.py` | `windows(..., policy="windows")` with `"whole"`; `build(..., policy, empty_slot)`, recorded in `sft.json` |
+| `ko_suda/stage1.py` | the phase `patch` (`PHASES`, `DATA_FROM`): its data from `full` through `callbacks.patch_kept`, gate D before training, whole dialogues, the empty slot, batch 10; each file evaluated with its own prompt; the report of a phase that writes no dialogue |
+| `ko_suda/callbacks.py` (new) | the diagnostic, the filter and the patch's data |
+| `scripts/make_banter_sealed.py`, `data/sealed_v2/` | suites v1 and v2; v2's bank, suite and leak index |
+| `ko_suda/filters.py` | `LeakIndex.default` reads every suite's leak index |
+| `ko_suda/stage2.py` | designs (`STAGE2`, as it ran; `STAGE1_1`) and a registry of suites; each file's own prompt; gate R; the one-candidate choice |
+| `scripts/ncp/stage1_1.sh` (new) | `dry`, `diag`, `run`, `show`, `fg` |
+| `tests/` | `test_callbacks.py` and `test_stage1_1.py` (new); the patch phase in `test_stage1.py`; the design in `test_stage2.py`; both suites in `test_sealed.py` |
 
-Stage 0's, Stage 1's and Stage 2's code paths keep their behaviour by default. Their files and runs stay
-reproducible.
+Stage 0's, Stage 1's and Stage 2's code paths keep their behaviour by default, and their dry runs pass unchanged.
+*Measured* in the sandbox on 8 December 2026: 366 tests pass with every dry run (Python 3.12, llama.cpp b13002's
+CPU build), and 324 pass with 10 skipped under Python 3.13 without torch.
+Two tests were rewritten, not weakened: Stage 2's guard test monkeypatches the suite registry instead of the
+constant it replaced, and the test that only Stage 2's runner names the suite looks for the registry's one path.
 
 ## 8. Budget (*predicted*)
 
 | Part | L4 time |
 |---|---|
 | The diagnostic | 15 to 20 minutes |
-| The data filter, if taken | about 1.8 hours |
+| The filter, if taken | about 1.8 hours |
 | Build (CPU) and training | 3.0 to 3.5 hours |
-| Export, development cells and their claims | about 30 minutes |
-| The sealed v2 evaluation | about 2 hours (Stage 2's run) |
+| Export and Stage 1's development cells | about 30 minutes |
+| The reading on v2 | about 2 hours (Stage 2's run with one file's memory and speed measured instead of three, and three pairs instead of five) |
 | In all | about 6 hours; about 8 with the filter |
 
-## 9. For the author
+Disk: about 5 GB more under `runs/stage1/patch` (as Stage 1's full run, without its rollouts) and little under `runs/stage1_1`.
+
+## 9. The author's decisions (8 December 2026)
 
 | | Decision |
 |---|---|
-| D1 | The app's prompt writes an empty slot out: "사용자에 대해 기억하고 있는 것: 없음" |
-| D2 | Whole dialogues (Option A); the app keeps whole turns up to its token budget instead of the last 6 to 10 |
-| D3 | A batch of 10 dialogues (Stage 1's number of updates) rather than 16 |
-| D4 | The diagnostic's reading rules and the conditional data filter |
-| D5 | The v2 suite written by the assistant; its overlap checks; read only by v1.1's evaluation |
-| D6 | v1.1's gates on v2 (Section 6) |
+| D1 | The app's prompt writes the empty slot out: "사용자에 대해 기억하고 있는 것: 없음", in training, evaluation and the app |
+| D2 | Whole dialogues (Option A); the app keeps whole turns up to its token budget (about 40 turns) |
+| D3 | A batch of 10 dialogues (about 6,990 steps, 3 epochs), reusing the 24,000 kept dialogues with no regeneration |
+| D4 | The diagnostic first, with its reading rules; the author reads its output and confirms the filter before training |
+| D5 | A fresh suite v2 with v1's structure, hash-checked against the development probes, v1 and Stage 1's data, frozen before the patch trains |
+| D6 | `v11`'s gates on v2: X3 and X4 at most 1.0%, with Stage 2's other gates and R |
+| Scope | `q4_k_m` is not read: `v11` (Q4_0) only, against `base`, its float file and `v10` |
 
 ## 10. What it should do, and what it cannot say
 
 *Predicted*, with the reasons:
 
 - **X3 should fall towards r_whole.** v1.1 trains every reply of the teacher with the context the teacher wrote it
-  in. The patch cannot bring X3 below r_whole on its own, and r_whole is not yet measured.
+  in. The patch alone cannot bring X3 below r_whole, which the diagnostic measures before training; the filter
+  lowers r_whole when it is taken.
 - **X4 should fall the same way.** Memory dialogues lost their opening turns as often (20.6% of their scored
   replies); the empty slot does not touch them.
-- **G4 should stay at 0.0%.** v1.1 trains every position the gate reads (turns 1 to 12) with its whole history;
-  Stage 1's contexts stopped at 10 turns.
-- **G1 to G3, G5 and G6 should stay within noise.** The same replies are scored.
+- **G4 should stay at 0.0%.** v1.1 trains every position the gate reads (turns 1 to 12) with its whole history.
+- **G1 to G3, G5, G6 and Stage 2's Q gates should stay within noise.** The same replies are scored.
+- **R should hold**: the same replies, trained with more context.
 
 The prompt line and the whole dialogues change together, so v1.1's reading cannot apportion the effect between
 them; the diagnostic apportions part of it before training. Separating them fully would take two trainings.
+
+## 11. Commands
+
+```bash
+cd ~/ko-suda && git pull --ff-only
+bash scripts/ncp/stage1_1.sh dry     # optional: every part on stand-ins, CPU only, a few minutes
+bash scripts/ncp/stage1_1.sh diag    # the diagnostic, in the foreground (about 15 to 20 minutes): paste it back
+bash scripts/ncp/stage1_1.sh run     # after the author's confirmation: filter, patch and the reading on v2 in tmux
+bash scripts/ncp/stage1_1.sh show    # the diagnostic, the patch's Stage 1 reading and the reading on v2
+```
+
+## 12. Results
+
+Pending.

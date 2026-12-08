@@ -1,8 +1,8 @@
 # ko-suda
 
 A Korean ~1B on-device casual chat model for a free, 100% offline mobile app on llama.cpp. `docs/plan.md` holds
-the confirmed decisions; each stage's pre-registration (`docs/stage0.md`, `docs/stage1.md`, `docs/stage2.md`) is
-its ground truth, and `docs/guardrail_spec.md` is the guardrail's.
+the confirmed decisions; each stage's pre-registration (`docs/stage0.md`, `docs/stage1.md`, `docs/stage2.md`,
+`docs/stage1_1.md`) is its ground truth, and `docs/guardrail_spec.md` is the guardrail's.
 
 **Status: Stage 0 ran on `suda-l4` on 6 December 2026: go, with `qat-q4_0` (our Q4_0 of Google's QAT checkpoint)
 as the student path; its figures are in `docs/stage0.md`, Section 9, as the author reported them. Stage 1 is
@@ -16,7 +16,11 @@ author confirmed R1 to R14 after its first `check` on `suda-l4` (8 December 2026
 1.0% to 8.0% before the sealed suite was opened (`docs/stage2.md`, Section 2a). It ran on `suda-l4` on 8 December
 2026: go, every gate held for both candidates, and the choice is `q4_0`; the sealed suite was opened once (at
 `c5af97b`) and is spent. Its figures are in `docs/stage2.md`, Section 12, as the author reported them; X3 is 7.4% in
-the float file as in `q4_0`.**
+the float file as in `q4_0`. Stage 1.1 (`docs/stage1_1.md`: the patch for those claims; the empty memory slot
+written out, whole dialogues, batch 10, the full run's data with no regeneration; a diagnostic first; the sealed
+suite v2; `v11` against `base`, its float file and `v10` with X3 and X4 at 1.0%) is registered, built and dry-run
+in the sandbox on 8 December 2026, after the author's decisions D1 to D6 of that day; nothing of it has run on
+`suda-l4`.**
 
 ## Working agreements
 
@@ -24,10 +28,11 @@ the float file as in `q4_0`.**
 2. **Rules before runs.** Gates and reading rules are written in `docs/` before a run and results are read by them.
 3. **Every number says what it is**: measured (by which run), reported (by which source) or predicted.
 4. **The development scripts and the casual corpus never enter training data** (`ko_suda.filters`' leak rule).
-   The sealed suite (`data/sealed/`) was written once at Stage 1's registration and is read only by Stage 2's
-   runner (`ko_suda/stage2.py`, `sealed_scripts`), in a run of its pushed registration (`docs/stage2.md`, Section
-   6): no other module opens or names it, the filters know its lines only as hashes, and the dry runs never open
-   it. Never edit it or its bank, and never read its text outside that run.
+   The sealed suites were each written once at a registration: v1 (`data/sealed/`, Stage 1's; opened once by Stage
+   2 and spent) and v2 (`data/sealed_v2/`, Stage 1.1's). Each is read only by Stage 2's runner
+   (`ko_suda/stage2.py`, `sealed_scripts`), in a run of its own pushed registration (v1: `docs/stage2.md`; v2:
+   `docs/stage1_1.md`, Section 5): no other module opens or names them, the filters know their lines only as hashes,
+   and the dry runs never open them. Never edit a suite or its bank, and never read v2's text outside that run.
 5. **The author decides** licences, product choices, gates and anything that costs significant GPU time; ask
    first and record the decision with its date. Routine engineering is decided, recorded and reported.
 6. **Isolation.** This repository is standalone: nothing is imported from chat-VPA, and chat-VPA is never
@@ -46,17 +51,17 @@ the float file as in `q4_0`.**
 ```bash
 python -m pytest        # must pass; the end-to-end dry run needs llama.cpp b13002 (KO_SUDA_LLAMA_CPP), else it is skipped
 ruff check .            # must pass
-shellcheck -x scripts/ncp/stage0.sh scripts/ncp/stage1.sh scripts/ncp/stage2.sh scripts/ncp/detached.sh
+shellcheck -x scripts/ncp/stage0.sh scripts/ncp/stage1.sh scripts/ncp/stage2.sh scripts/ncp/stage1_1.sh scripts/ncp/detached.sh
 python -m ko_suda.guard vectors --check      # the guardrail's vectors are what the reference gives
-python scripts/make_banter_sealed.py --check  # the sealed suite is what its bank gives
+python scripts/make_banter_sealed.py --check  # each sealed suite (v1, v2) is what its bank gives
 ```
 
 ## Tests
 
 - A reference is computed independently of the function under test: by hand, by an explicit loop, or by another
   library (gguf-py's quantisers, Jinja's rendering, SentencePiece). Fixed seeds; values, not only shapes; CPU.
-- The dry runs (`tests/test_stage0.py`, `tests/test_stage1.py` and `tests/test_stage2.py`, each
-  `::test_dry_run_end_to_end`) run the machine's own scripts on stand-ins.
+- The dry runs (`tests/test_stage0.py`, `tests/test_stage1.py`, `tests/test_stage2.py` and
+  `tests/test_stage1_1.py`, each `::test_dry_run_end_to_end`) run the machine's own scripts on stand-ins.
 - `tests/test_env.py` builds llama.cpp layouts from fake executables and runs copies of `env.sh` in bash; its
   detached-job tests run on a private tmux server (`TMUX_TMPDIR`) and are skipped without tmux.
 - No ported test is dropped or weakened silently.
@@ -99,4 +104,9 @@ The directory's name `scripts/ncp/` is historical: the scripts run on ko-suda's 
   judge's benchmark on Stage 1's development transcripts; `run` is refused unless the checkout is clean and its
   HEAD is on `origin/main` (`git pull --ff-only` first), and each opening of the sealed suite is recorded in
   `runs/stage2/sealed_access.jsonl`.
+- Stage 1.1 (`scripts/ncp/stage1_1.sh dry | diag | run | show`): `diag` runs the diagnostic in the foreground under
+  `runs/stage1/patch/diag/` (resumable); `run` is refused until the diagnostic is read and unless the checkout is
+  the pushed registration, then runs the filter (if its rule takes it) under `runs/stage1/patch/filter/`, Stage 1's
+  phase `patch` under `runs/stage1/patch/`, and Stage 2's parts with the design `stage1_1` under `runs/stage1_1/`
+  (the reading `stage1_1.md`, the blind sheet, `sealed_access.jsonl` for v2), in tmux (session `ko-suda-s11`).
 - Commands for the author are short: anything long goes into a script.

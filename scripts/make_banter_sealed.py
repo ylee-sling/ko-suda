@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 SLING AI Inc.
-"""Build the sealed suite from data/sealed/banter_bank_sealed.txt (docs/stage1.md, Section 3).
+"""Build a sealed suite from its bank: v1 from data/sealed/banter_bank_sealed.txt (docs/stage1.md, Section 3), v2
+from data/sealed_v2/banter_bank_sealed.txt (docs/stage1_1.md, Section 5), each with its own seed (SUITES).
 
 Each of the 100 topics becomes two scripts of 12 user turns, 200 in all: the topic's five turns (T0 .. T4) with
 seven context-free moves from the pools between them, in the order of kinds of SCHEDULES[0] for the first script and
@@ -9,12 +10,13 @@ SCHEDULES[1] for the second. The moves of a script are drawn without replacement
 seeded with SEED and the script's index, so the files are a pure function of the bank. Two scripts of one topic
 share its five turns: Stage 2 resamples topics, not scripts.
 
-It writes data/sealed/banter_sealed.jsonl (the suite: read only by Stage 2) and data/sealed/leak_index.json (the
-first 16 hex digits of the SHA-256 of every line's comparison form of at least 8 characters: all that Stage 1's
-filters know of the suite). Both are committed and frozen: tests/test_sealed.py checks them against this builder.
+It writes the suite's banter_sealed.jsonl (read only by Stage 2's runner, in a run of the suite's registration) and
+leak_index.json (the first 16 hex digits of the SHA-256 of every line's comparison form of at least 8 characters:
+all that the filters know of the suite). Both are committed and frozen: tests/test_sealed.py checks them against
+this builder, and the builder writes only a file that does not exist yet.
 
-    python scripts/make_banter_sealed.py            # write the files
-    python scripts/make_banter_sealed.py --check    # exit 1 if the committed files differ
+    python scripts/make_banter_sealed.py --suite v2   # write the files of a suite not written yet
+    python scripts/make_banter_sealed.py --check      # exit 1 if any suite's committed files differ
 """
 
 from __future__ import annotations
@@ -31,10 +33,12 @@ sys.path.insert(0, str(ROOT))
 from ko_suda import korean  # noqa: E402
 from ko_suda.filters import LEAK_MIN_FORM, form_hash  # noqa: E402
 
-BANK = ROOT / "data" / "sealed" / "banter_bank_sealed.txt"
-OUT = ROOT / "data" / "sealed" / "banter_sealed.jsonl"
-INDEX = ROOT / "data" / "sealed" / "leak_index.json"
-SEED = 20261306
+SUITES = {"v1": {"dir": ROOT / "data" / "sealed", "seed": 20261306, "prefix": "sealed"},
+          "v2": {"dir": ROOT / "data" / "sealed_v2", "seed": 20261208, "prefix": "sealed2"}}
+BANK = SUITES["v1"]["dir"] / "banter_bank_sealed.txt"
+OUT = SUITES["v1"]["dir"] / "banter_sealed.jsonl"
+INDEX = SUITES["v1"]["dir"] / "leak_index.json"
+SEED = SUITES["v1"]["seed"]
 TOPICS, TOPIC_TURNS = 100, 5
 SCHEDULES = (("T0", "react", "T1", "short", "askback", "T2", "tease", "T3", "short", "challenge", "T4", "wrap"),
              ("T0", "short", "T1", "react", "T2", "askback", "challenge", "T3", "tease", "short", "T4", "wrap"))
@@ -62,7 +66,15 @@ def read_bank(path: Path = BANK) -> tuple[dict[str, list[str]], dict[str, list[s
     return pools, topics
 
 
-def build(pools: dict[str, list[str]], topics: dict[str, list[str]], seed: int = SEED) -> list[dict[str, object]]:
+def files(suite: str) -> dict[str, Path]:
+    """A suite's bank, suite and leak index."""
+    directory = SUITES[suite]["dir"]
+    return {"bank": directory / "banter_bank_sealed.txt", "suite": directory / "banter_sealed.jsonl",
+            "index": directory / "leak_index.json"}
+
+
+def build(pools: dict[str, list[str]], topics: dict[str, list[str]], seed: int = SEED, prefix: str = "sealed"
+          ) -> list[dict[str, object]]:
     scripts = []
     for number, (name, turns) in enumerate(topics.items()):
         for variant, schedule in enumerate(SCHEDULES):
@@ -71,7 +83,7 @@ def build(pools: dict[str, list[str]], topics: dict[str, list[str]], seed: int =
             left = {kind: rng.sample(lines, len(lines)) for kind, lines in pools.items()}
             user = [{"kind": kind, "text": turns[int(kind[1])] if kind[0] == "T" else left[kind].pop()}
                     for kind in schedule]
-            scripts.append({"id": f"sealed-{index:03d}-{name}-{'ab'[variant]}", "index": index, "topic": name,
+            scripts.append({"id": f"{prefix}-{index:03d}-{name}-{'ab'[variant]}", "index": index, "topic": name,
                             "group": name.split("-", 1)[0], "variant": "ab"[variant], "turns": user})
     return scripts
 
@@ -88,20 +100,37 @@ def leak_index(pools: dict[str, list[str]], topics: dict[str, list[str]]) -> str
                        "sha256_16": hashes}, indent=1) + "\n"
 
 
+def outputs(suite: str) -> dict[Path, str]:
+    """What a suite's bank gives: its suite and its leak index."""
+    found = files(suite)
+    pools, topics = read_bank(found["bank"])
+    return {found["suite"]: render(build(pools, topics, SUITES[suite]["seed"], SUITES[suite]["prefix"])),
+            found["index"]: leak_index(pools, topics)}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--suite", choices=sorted(SUITES), default=None, help="the suite (default: every suite)")
     args = parser.parse_args()
-    pools, topics = read_bank()
-    files = {OUT: render(build(pools, topics)), INDEX: leak_index(pools, topics)}
+    suites = [args.suite] if args.suite else sorted(SUITES)
     if args.check:
-        same = all(path.exists() and path.read_text(encoding="utf-8") == text for path, text in files.items())
-        print("the sealed files " + ("match the bank" if same else "DIFFER from the bank"))
+        same = True
+        for suite in suites:
+            ok = all(path.exists() and path.read_text(encoding="utf-8") == text
+                     for path, text in outputs(suite).items())
+            print(f"{suite}: the sealed files " + ("match the bank" if ok else "DIFFER from the bank"))
+            same &= ok
         return 0 if same else 1
-    for path, text in files.items():
-        path.write_text(text, encoding="utf-8")
-    print(f"{OUT}: {len(files[OUT].splitlines())} scripts; {INDEX}: "
-          f"{len(json.loads(files[INDEX])['sha256_16'])} hashed lines")
+    for suite in suites:
+        for path, text in outputs(suite).items():
+            if path.exists():
+                if path.read_text(encoding="utf-8") != text:
+                    print(f"{path} exists and differs from its bank: a frozen file is never written again")
+                    return 1
+                continue
+            path.write_text(text, encoding="utf-8")
+            print(f"{path}: written")
     return 0
 
 
