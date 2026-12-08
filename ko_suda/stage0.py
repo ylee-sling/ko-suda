@@ -571,8 +571,9 @@ def speed_cell(out: Path, side: Mapping[str, Any], model: str, probes: Mapping[s
 def banter_cell(out: Path, side: Mapping[str, Any], model: str, probes: Mapping[str, Any], plan: Plan,
                 sampler: str, scripts: int, seeds: int) -> dict[str, Any]:
     """The scripted multi-turn baseline: every script's user turns in order, the model's replies kept as the
-    history, the persona as the system message, one conversation per (script, seed) on a server of
-    ``plan.parallel`` slots."""
+    history, the persona as the system message (or the script's own ``system``: Stage 2's memory slot), one
+    conversation per (script, seed) on a server of ``plan.parallel`` slots. A conversation records its script's
+    ``topic`` (the unit of Stage 2's bootstrap) and ``system`` where the script has them."""
     from ko_suda.engine import SAMPLERS, Server, run_pool, server_version
     from ko_suda.prompting import chat_messages
 
@@ -588,8 +589,9 @@ def banter_cell(out: Path, side: Mapping[str, Any], model: str, probes: Mapping[
             script, seed = jobs[index]
             history: list[tuple[str, str | None]] = []
             turns = []
+            system = script.get("system") or persona
             for number, turn in enumerate(script["turns"][:plan.turns]):
-                ids = server.chat_ids(chat_messages(persona, [*history, (turn["text"], None)]))
+                ids = server.chat_ids(chat_messages(system, [*history, (turn["text"], None)]))
                 if len(ids) + plan.n_predict > plan.context:
                     raise RuntimeError(f"{script['id']}: turn {number + 1} needs {len(ids)} + {plan.n_predict} "
                                        f"tokens, more than the slot's {plan.context}")
@@ -602,8 +604,9 @@ def banter_cell(out: Path, side: Mapping[str, Any], model: str, probes: Mapping[
                 turns.append({"turn": number + 1, "kind": turn["kind"], "user": turn["text"], "reply": text,
                               "stop_type": reply["stop_type"], "tokens": reply["predicted_n"],
                               "prompt_tokens": len(ids), "predicted_ms": reply["predicted_ms"]})
+            own = {key: script[key] for key in ("topic", "system") if script.get(key)}
             return {"id": f"{script['id']}/s{seed}", "script": script["id"], "group": script["group"],
-                    "seed": seed, "turns": turns}
+                    "seed": seed, **own, "turns": turns}
 
         def collect(index: int, result: Any, error: str | None) -> None:
             if error is not None:

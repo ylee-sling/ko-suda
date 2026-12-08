@@ -32,7 +32,7 @@ from typing import Any
 from ko_suda.common import DATA, read_jsonl
 from ko_suda.prompting import STAND_IN_TEMPLATE
 
-__all__ = ["fake_dialogue", "fake_judgement", "build_tiny", "probe_lines"]
+__all__ = ["build_tiny", "fake_claims", "fake_dialogue", "fake_judgement", "fake_verdict", "probe_lines"]
 
 VOCAB = 1024
 STEPS, MORE_STEPS = 300, 60
@@ -193,3 +193,21 @@ def fake_judgement(number: int) -> str:
     """The dry run's stand-in for the judge's answer: marks that pass, except one number in eleven."""
     wit = 2 if number % 11 == 3 else 3 + number % 3
     return f"자연스러움={4 + number % 2} 재치={wit} 일관성=5"
+
+
+# ---------------------------------------------------------------------------------------------
+# Stage 2's dry run: a stand-in for what the judge answers
+# ---------------------------------------------------------------------------------------------
+
+def fake_verdict(number: int) -> str:
+    """The dry run's stand-in for the judge's pairwise answer ``number`` of a set: A, B and a tie in turn; number
+    7 of each set is not in the asked form."""
+    if number == 7:
+        return "둘 다 괜찮은 것 같아"
+    return "판정=" + ("A", "B", "같음")[number % 3]
+
+
+def fake_claims(number: int, turns: int) -> str:
+    """The dry run's stand-in for the judge's claims answer ``number`` of a set: none, except that one conversation
+    in five has one turn flagged."""
+    return f"판정={1 + number % turns}" if number % 5 == 2 else "판정=없음"

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 SLING AI Inc.
 """The sealed suite (data/sealed; docs/stage1.md, Section 3): the committed files are the builder's, the suite
-shares no line with the development probes, Stage 1's code knows it only as hashes, and the registration names the
-file it froze."""
+shares no line with the development probes, Stage 1's code knows it only as hashes, only Stage 2's runner names it
+(docs/stage2.md, R12), and both registrations name the file they froze."""
 
 from __future__ import annotations
 
@@ -66,15 +66,23 @@ def test_stage_1_knows_the_suite_only_as_hashes() -> None:
     index = LeakIndex.default()
     assert all(index.hit(line) for line in lines if len(korean.normalize(line)) >= LEAK_MIN_FORM)
     assert index.hit(topics["bot-name"][0] + "!!") and not index.hit(topics["bot-name"][0] + " 진짜로")   # exact only
-    # no module of the package names the suite's text files: the filters read leak_index.json alone
+    # the filters read leak_index.json alone; no module names the bank, and only Stage 2's runner names the suite,
+    # once, in the path its guard opens (ko_suda.stage2.sealed_scripts)
+    runner = ROOT / "ko_suda" / "stage2.py"
     for path in (ROOT / "ko_suda").rglob("*.py"):
         text = path.read_text(encoding="utf-8")
-        assert "banter_sealed" not in text and "banter_bank_sealed" not in text, path
+        assert "banter_bank_sealed" not in text, path
+        assert text.count("banter_sealed") == (1 if path == runner else 0), path
+    assert 'SEALED = DATA / "sealed" / "banter_sealed.jsonl"' in runner.read_text(encoding="utf-8")
     assert "leak_index.json" in (ROOT / "ko_suda" / "filters.py").read_text(encoding="utf-8")
 
 
-def test_the_registration_names_the_frozen_files() -> None:
+def test_the_registrations_name_the_frozen_files() -> None:
+    from ko_suda.stage2 import SEALED_SHA256
+
     document = (ROOT / "docs" / "stage1.md").read_text(encoding="utf-8")
     for name in ("banter_sealed.jsonl", "banter_bank_sealed.txt"):
         digest = file_sha256(SEALED / name)
         assert re.search(rf"`{re.escape(name)}`[^|\n]*\|[^|\n]*`{digest}`", document), name
+    digest = file_sha256(SEALED / "banter_sealed.jsonl")
+    assert SEALED_SHA256 == digest and f"`{digest}`" in (ROOT / "docs" / "stage2.md").read_text(encoding="utf-8")

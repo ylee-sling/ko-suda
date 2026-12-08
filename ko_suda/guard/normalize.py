@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import unicodedata
 
-__all__ = ["CHOSEONG", "JONGSEONG", "JUNGSEONG", "compose", "views"]
+__all__ = ["CHOSEONG", "JONGSEONG", "JUNGSEONG", "compose", "nfkc", "views"]
 
 CHOSEONG = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
 JUNGSEONG = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ"
@@ -95,8 +95,9 @@ def _undraw(text: str) -> str:
     return "".join(out)
 
 
-def _nfkc(text: str) -> str:
-    """NFKC of the stretches between compatibility jamo; conjoining jamo left alone mapped to compatibility jamo."""
+def nfkc(text: str) -> str:
+    """Steps 1 and 2 of ``surface``: NFKC of the stretches between compatibility jamo; conjoining jamo left alone
+    mapped to compatibility jamo. ASCII case is kept (the output check ``script`` reads capitals)."""
     out: list[str] = []
     start = 0
     for i, ch in enumerate([*text, "ㄱ"]):
@@ -140,7 +141,7 @@ def _word(token: str) -> str:
 def views(text: str) -> tuple[str, str, str]:
     """``(surface, words, compact)`` of ``text`` (module docstring)."""
     chars: list[str] = []
-    for ch in _nfkc(text):
+    for ch in nfkc(text):
         if ch in "\t\r\n":
             chars.append(" ")
         elif unicodedata.category(ch) in _DROPPED:

@@ -1,7 +1,8 @@
 # ko-suda: plan
 
 Confirmed by the author (Yeonseok Lee, SLING AI Inc.) on 6 December 2026. This file holds the decisions and the
-roadmap; each stage has its own pre-registration (`docs/stage0.md` so far), which wins where the two disagree.
+roadmap; each stage has its own pre-registration (`docs/stage0.md`, `docs/stage1.md`, `docs/stage2.md`), which wins
+where the two disagree.
 Budgets are *predicted* unless a stage's document says *measured*.
 
 ## Product
@@ -59,6 +60,12 @@ syllable, the cost of 4 bits (float, PTQ Q4_0, PTQ Q4_K_M, Google's QAT Q4_0), d
   resumable rollout writer (`e2_qat_rollouts.py`).
 
 ### Stage 2: quantisation, blind evaluation, bundle
+
+Registered on 8 December 2026 in `docs/stage2.md` for the first four points below: the two 4-bit files of Stage 1's
+model on memory, speed, the development scripts and the sealed suite; three diagnostics (another script, a word
+said twice, claims the user never made, with and without a memory slot); a local judge's preferences; the
+guardrail's `script` check hardened (version 0.2.0). The load mode is reported there and decided with the bundle;
+the bundle and the device gates are a later registration, once the reference devices are chosen.
 
 - Float against Q4_0 and Q4_K_M on Stage 0's readings and a judged non-inferiority test, with the block check.
 - If 4 bits cost too much: QAT recovery with the Q4_0 fake quantiser (`ko_suda/quant.py`); that path ships Q4_0.

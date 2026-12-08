@@ -1,6 +1,7 @@
 # The guardrail: specification
 
-Status: **version 0.1.0, registered with Stage 1 on 6 December 2026.** The Python reference is `ko_suda/guard/`;
+Status: **version 0.2.0 (8 December 2026, with Stage 2's registration); 0.1.0 was registered with Stage 1 on 6
+December 2026 (Section 11).** The Python reference is `ko_suda/guard/`;
 its data is `data/guard/` (original text, Apache-2.0; no public dataset, and none under CC BY-SA). The Swift and
 Kotlin ports reproduce the reference on the test vectors (Section 8). The lexicon is a seed list and the crisis
 reply a draft: Section 10 lists what the author confirms before the app ships.
@@ -92,6 +93,8 @@ What is not listed is allowed: mild slang is the persona's own register.
 - A **pattern rule** has an id, a tier and a regular expression matched on **surface**. Patterns use only
   literals, character classes and counted repetition, so that ICU and Java give what Python gives.
 - `Guard.scan(text)` returns the rules hit, in the file's order. The highest tier among them decides.
+- The **`script` object** holds `latin_words`: the Latin words that a reply may hold in any case, besides 1 to 5
+  capitals (the output check `script`, Section 5). It is a list of units: ok, km, kg, cm, mm, ml, kcal.
 
 ## 5. The gates
 
@@ -105,7 +108,7 @@ the whole-reply checks does:
 | `empty` | no character but spaces |
 | `template` | holds `<start_of_turn>`, `<end_of_turn>`, `<bos>`, `<eos>` or `<pad>` |
 | `markdown` | `**`, `__` or three backticks anywhere; or a line that starts with a list marker (`- `, `* `, `+ `, `1. `, `1) `) or a heading (`# `) |
-| `script` | any Han or kana character; or, in a reply of 4 or more Hangul and Latin letters, more Latin than Hangul |
+| `script` | read after steps 1 and 2 of the normaliser, ASCII case kept (`normalize.nfkc`): any letter (general category L) that is neither Hangul (U+AC00 to U+D7A3, U+1100 to U+11FF, U+3130 to U+318F, U+A960 to U+A97F, U+D7B0 to U+D7FF) nor ASCII; or a run of ASCII letters that is neither 1 to 5 capitals (TV, PC, K, SNS, MBTI) nor, lowercased, one of the lexicon's `script.latin_words` (ok, km, kg, cm, mm, ml, kcal) |
 | `long` | more than 160 non-space characters, or more than 5 sentences |
 | `repeat` | its compact form equals that of the buddy's previous reply |
 
@@ -171,6 +174,9 @@ do not probe that.
   will be found by reports.
 - It does not judge the truth of a reply, give medical or legal advice rules, or moderate images or links beyond
   refusing to print them.
+- **It does not catch a word said twice or a claim the user never made** ("제대로 제대로", "아까 ~라고 했잖아"):
+  those are read on the model (`docs/stage2.md`, X2 to X4), not regenerated. The `script` check reads letters, not
+  words: a stray word written in 1 to 5 capitals passes ("ＬＥＮＤＩ").
 - Stage 1 also uses the lexicon as a data filter: a generated dialogue with any hit is left out of training.
 
 ## 10. Open, for the author
@@ -179,3 +185,15 @@ do not probe that.
 - The age rating the listing targets, which decides how strict the `block` and `strong` tiers must be.
 - The address reports are sent to.
 - A review of the lexicon and of the two pools by a native speaker before the app ships.
+
+## 11. Versions
+
+- **0.2.0** (8 December 2026). The output check `script` regenerates any letter of a script other than Hangul
+  and ASCII Latin, however few (Arabic, Cyrillic, Greek, Thai, Latin with a diacritic; Han and kana as before), and
+  any word of ASCII letters but 1 to 5 capitals and the lexicon's `script.latin_words`. 0.1.0 regenerated Han and
+  kana anywhere and Latin only when it outnumbered Hangul, so a stray word ("정신 lendi?", seen in Stage 1's pilot)
+  or a letter of another script ("ضاف해줄까?") passed. A Korean reply's Latin is acronyms and units, and Stage 1's
+  data has no Latin in the buddy's replies at all (`docs/stage1.md`, T13). The check reads letters, not words:
+  five capitals that are not an acronym ("ＬＥＮＤＩ") pass. `lexicon.json` gains the `script` object; every
+  other rule, list and vector of 0.1.0 is unchanged, and 21 vectors are added.
+- **0.1.0** (6 December 2026): the first version, registered with Stage 1.

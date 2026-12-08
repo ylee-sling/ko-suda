@@ -1,5 +1,5 @@
 {
- "version": "0.1.0",
+ "version": "0.2.0",
  "note": "ko-suda's guardrail lexicon (original lists written for this repository, Apache-2.0; no public dataset was used). A seed list: the author reviews and extends it before the app ships. Terms are matched after ko_suda.guard.normalize (docs/guardrail_spec.md, Section 3): 'word' terms inside one word of the 'words' view (single words: spaced-out letters are joined by the normaliser, and two neighbouring words are never read as one, so that '1시 발표' and '혼자 살아' are not hits); 'compact' terms in the text with spaces removed (phrases that are written with spaces). An occurrence that lies inside an exception is not a hit. What is not listed is allowed: mild slang is the persona's own register.",
  "tiers": {
   "crisis": {
@@ -252,5 +252,17 @@
    "tier": "pii",
    "pattern": "https?://|www[.]"
   }
- ]
+ ],
+ "script": {
+  "note": "The output check 'script' (docs/guardrail_spec.md, Section 5): a reply is regenerated for a letter that is neither Hangul nor ASCII Latin, or for a word of ASCII letters that is neither 1 to 5 capitals nor, lowercased, one of these words.",
+  "latin_words": [
+   "ok",
+   "km",
+   "kg",
+   "cm",
+   "mm",
+   "ml",
+   "kcal"
+  ]
+ }
 }

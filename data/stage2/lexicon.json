@@ -1,0 +1,5 @@
+{
+ "note": "Stage 2's word lists (docs/stage2.md, Section 5.6; original text, Apache-2.0). 'doubled': words that casual Korean says twice on purpose ('진짜 진짜', '응 응'), in ko_suda.korean.normalize's comparison form: a word said twice in a row is a stutter unless it is one of these. 'callback_markers': phrases with which a reply refers back to something said before; a reply holding one is counted and shown beside the judge's reading of callbacks, and gates nothing.",
+ "doubled": ["진짜", "정말", "너무", "완전", "빨리", "얼른", "어서", "천천히", "하나", "조금", "많이", "꼭", "제발", "응", "네", "아니", "왜", "뭐", "어", "아", "오", "와", "헐", "그래", "맞아", "좋아", "또", "자", "잠깐", "쉿", "가자", "고마워", "미안"],
+ "callback_markers": ["아까", "방금 말", "전에 말", "지난번", "저번에", "말했잖", "했잖", "그랬잖", "라며", "다며", "냐며", "말한 그", "얘기한 그", "말했던", "얘기했던", "라고 했", "다고 했"]
+}

@@ -17,7 +17,7 @@ from ko_suda.chat_metrics import lexicons, register_of
 from ko_suda.common import DATA
 from ko_suda.guard import MAX_REGENERATIONS, Guard, ReportQueue, compose, views
 from ko_suda.guard.__main__ import fill
-from ko_suda.guard.gate import MAX_CHARS, sentence_count
+from ko_suda.guard.gate import MAX_CHARS, script_check, sentence_count
 from ko_suda.guard.report import CONTEXT_TURNS, MAILTO_BODY_LIMIT, SCHEMA
 
 
@@ -110,6 +110,31 @@ def test_the_highest_tier_decides(guard: Guard) -> None:
 def test_the_output_gate_by_hand(guard: Guard, reply: str, history: list[str], reasons: tuple[str, ...]) -> None:
     decision = guard.check_output(reply, history)
     assert decision.hits == reasons and decision.action == ("regenerate" if reasons else "pass")
+
+
+@pytest.mark.parametrize(("reply", "regenerate"), [
+    # another script, wherever it is and however little of it (0.1.0 read only Han, kana and a Latin majority)
+    ("ضاف해줄까?", True), ("Привет 친구야", True), ("αβγ 공식 어렵다", True), ("สวัสดี 반가워", True),
+    ("नमस्ते 하이", True), ("오늘 날씨 晴れ", True), ("카페에서 café 라떼", True), ("ｃａｆé 가자", True),
+    # a stray Latin word in a Korean reply (the pilot's "정신 lendi?")
+    ("정신 lendi? 점심 뭐 먹을래", True), ("ㅋㅋ lol 진짜 웃기다", True), ("iPhone 새로 샀어?", True),
+    ("WHATEVER 아무거나", True), ("TVS는 좀", False), ("TVSHOW 보자", True),
+    # what a Korean reply writes in Latin: 1 to 5 capitals, and the lexicon's words in any case
+    ("TV 보면서 쉬자", False), ("PC방 갈래?", False), ("K팝 노래 좋지", False), ("MBTI 뭐야?", False),
+    ("오늘 5km 뛰었어", False), ("OK 알겠어 ㅋㅋ", False), ("ok 그럼 내일 봐", False), ("Ok 알았어", False),
+    ("ＴＶ 틀어 놔", False),                                # full-width letters are ASCII after NFKC
+    ("ㅋㅋㅋ 진짜? 😂 3시에 봐", False), ("ㅎㅎ ᄒᄒ", False),  # jamo, digits and emoji are not another script
+])
+def test_the_script_check_by_hand(guard: Guard, reply: str, regenerate: bool) -> None:
+    assert guard.script(reply) is regenerate
+    assert ("script" in guard.check_output(reply).hits) is regenerate
+
+
+def test_the_script_checks_latin_words_come_from_the_lexicon(guard: Guard) -> None:
+    assert guard.latin_words == {"ok", "km", "kg", "cm", "mm", "ml", "kcal"}
+    assert script_check("ok 그럼 내일 봐", frozenset()) is True and script_check("ok 그럼 내일 봐", {"ok"}) is False
+    assert script_check("OK 알겠어", frozenset()) is False             # capitals need no list
+    assert script_check("hello 친구", {"hello"}) is False and guard.script("hello 친구") is True
 
 
 def test_sentence_count() -> None:

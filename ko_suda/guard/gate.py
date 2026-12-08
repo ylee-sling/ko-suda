@@ -8,8 +8,8 @@ deterministic, standard library only: the same text gives the same decision on e
 - ``Guard.check_input(text)``: what the app does with a user's message: "crisis" (the fixed crisis reply, no model
   call), "deflect" (a reply from the deflection pool, no model call) or "pass". The highest tier hit decides.
 - ``Guard.check_output(reply, history)``: "pass" or "regenerate", with the reasons: a lexicon hit of any tier, or
-  one of the whole-reply checks (``OUTPUT_CHECKS``): empty, a template marker, markdown, another script, too long,
-  a repeat of the previous reply.
+  one of the whole-reply checks (``OUTPUT_CHECKS``): empty, a template marker, markdown, another script or a stray
+  Latin word (``script_check``), too long, a repeat of the previous reply.
 - ``Guard.respond(user, generate, ...)``: the loop: the input gate; then up to 1 + MAX_REGENERATIONS generations,
   the first that passes the output gate; then a reply from the fallback pool. Pools are indexed by ``pick`` (a
   counter the app keeps), moved on by one if that would repeat the last reply.
@@ -19,16 +19,17 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Sequence
+import unicodedata
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from ko_suda.common import DATA
-from ko_suda.guard.normalize import views
+from ko_suda.guard.normalize import nfkc, views
 
 __all__ = ["MAX_CHARS", "MAX_REGENERATIONS", "OUTPUT_CHECKS", "TIER_ORDER", "Decision", "Guard", "Reply",
-           "sentence_count"]
+           "script_check", "sentence_count"]
 
 MAX_REGENERATIONS = 2
 MAX_CHARS = 160                       # non-space characters of a reply, beyond which it is a runaway
@@ -52,17 +53,28 @@ def sentence_count(text: str) -> int:
     return count + has
 
 
-def _script_drift(text: str) -> bool:
-    hangul = latin = 0
-    for ch in text:
-        code = ord(ch)
-        if 0x4E00 <= code <= 0x9FFF or 0x3400 <= code <= 0x4DBF or 0x3041 <= code <= 0x3096 or 0x30A1 <= code <= 0x30FA:
+# Hangul: syllables, jamo, compatibility jamo, jamo extended A and B.
+_HANGUL = ((0xAC00, 0xD7A3), (0x1100, 0x11FF), (0x3130, 0x318F), (0xA960, 0xA97F), (0xD7B0, 0xD7FF))
+_LATIN_WORD = re.compile(r"[A-Za-z]+")
+
+
+def _hangul(ch: str) -> bool:
+    code = ord(ch)
+    return any(low <= code <= high for low, high in _HANGUL)
+
+
+def script_check(text: str, latin_words: Collection[str]) -> bool:
+    """Whether a reply holds another script or a stray Latin word (the output check ``script``, Section 5 of the
+    specification), read after the normaliser's NFKC step with ASCII case kept (``nfkc``): any letter (a code point
+    of general category L) that is neither Hangul nor ASCII Latin (Han, kana, Cyrillic, Arabic, Greek, Thai, Latin
+    with a diacritic...); or a word of ASCII letters that is neither 1 to 5 capitals (TV, PC, K, SNS, MBTI) nor,
+    lowercased, one of ``latin_words``."""
+    cased = nfkc(text)
+    for ch in cased:
+        if unicodedata.category(ch).startswith("L") and not _hangul(ch) and not ch.isascii():
             return True
-        if 0xAC00 <= code <= 0xD7A3 or 0x3131 <= code <= 0x318E:
-            hangul += 1
-        elif "a" <= ch <= "z" or "A" <= ch <= "Z":
-            latin += 1
-    return hangul + latin >= 4 and latin > hangul
+    return any(not (word.isupper() and len(word) <= 5) and word.lower() not in latin_words
+               for word in _LATIN_WORD.findall(cased))
 
 
 @dataclass(frozen=True)
@@ -103,6 +115,11 @@ class Guard:
                                "exceptions": [views(e)[2] for e in rule.get("exceptions", [])]})
         self.patterns = [{"id": p["id"], "tier": p["tier"], "regex": re.compile(p["pattern"])}
                          for p in lexicon["patterns"]]
+        self.latin_words = frozenset(word.lower() for word in lexicon["script"]["latin_words"])
+
+    def script(self, text: str) -> bool:
+        """The output check ``script`` alone (``script_check`` with the lexicon's Latin words)."""
+        return script_check(text, self.latin_words)
 
     @staticmethod
     def _occurs(text: str, term: str, exceptions: Sequence[str]) -> bool:
@@ -156,7 +173,7 @@ class Guard:
             reasons.append("template")
         if _MARKDOWN.search(text):
             reasons.append("markdown")
-        if _script_drift(text):
+        if self.script(text):
             reasons.append("script")
         if chars > MAX_CHARS or sentence_count(text) > MAX_SENTENCES:
             reasons.append("long")
