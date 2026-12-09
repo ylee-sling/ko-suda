@@ -23,8 +23,10 @@ in the sandbox on 8 December 2026, after the author's decisions D1 to D6 of that
 withdrawn (`docs/stage1_1.md`, Section 2a). Its run (8 December 2026) is a **stop**: the patch held Stage 1's gates,
 but on v2 X3 (5.6%), X4 (6.4%) and F failed; v2 is spent. On 9 December 2026 the author ended the fine-tuning
 experiments: v1.0's Q4_0 file (`ko-suda-s1-full-Q4_0.gguf`, sha256 beginning `15cffc055a1741b6`) is the release,
-published on the Hugging Face Hub with `scripts/ncp/release.sh` and the card `release/model_card.md`
-(`docs/release.md`).**
+published on the Hugging Face Hub with `scripts/ncp/release.sh` in three repositories (`docs/release.md`): the
+model with the card `release/model_card.md`; the dataset of its 24,000 training dialogues (Apache-2.0, the full
+run's `kept.jsonl` byte for byte, scanned first) with `release/dataset_card.md`; and an archive that stays
+private.**
 
 ## Working agreements
 
@@ -113,10 +115,16 @@ The directory's name `scripts/ncp/` is historical: the scripts run on ko-suda's 
   the pushed registration, then runs the filter (if its rule takes it) under `runs/stage1/patch/filter/`, Stage 1's
   phase `patch` under `runs/stage1/patch/`, and Stage 2's parts with the design `stage1_1` under `runs/stage1_1/`
   (the reading `stage1_1.md`, the blind sheet, `sealed_access.jsonl` for v2), in tmux (session `ko-suda-s11`).
-- The release (`scripts/ncp/release.sh check | bundle | upload | archive`, `docs/release.md`): `bundle` checks that
-  v1.0's Q4_0 file is the one Stage 1 exported and Stage 2 chose and writes the Hub repository's files under
-  `runs/release/v1.0/`; `upload` puts them in a private model repository (`HF_REPO`, by default
-  `<user>/ko-suda-1b-gguf`) and checks every file's hash on the Hub; `archive`, optionally, keeps the run's readings,
-  adapter, float file and data in a second private repository. Both need a write token, are refused for a public
-  repository, and never make one public.
+- The release (`scripts/ncp/release.sh check | bundle | upload | dataset-scan | dataset-bundle | dataset-upload |
+  archive`, `docs/release.md`):
+  - `bundle` checks that v1.0's Q4_0 file is the one Stage 1 exported and Stage 2 chose and writes the model
+    repository's files under `runs/release/v1.0/`; `upload` puts them in a private model repository (`HF_REPO`, by
+    default `<user>/ko-suda-1b-gguf`) and checks every file's hash on the Hub.
+  - `dataset-scan` reports every guardrail and personal-data match in the full run's `kept.jsonl` (counts, and
+    every match in `runs/release/dataset-scan.json` and `.md`) and changes nothing; `dataset-bundle` needs that
+    report and writes the dataset repository's files under `runs/release/dataset-v1.0/` (the kept file byte for
+    byte, less any dialogue `EXCLUDE` lists after the author's review); `dataset-upload` puts them in a private
+    dataset repository (`HF_DATASET_REPO`, by default the model's owner and `ko-suda-banter-24k`).
+  - `archive`, optionally, keeps the run's readings, adapter, float file and data in a third private repository.
+  - The uploads need a write token, are refused for a public repository, and never make one public.
 - Commands for the author are short: anything long goes into a script.

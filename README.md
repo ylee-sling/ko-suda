@@ -10,10 +10,11 @@ evaluation pipeline; the app is elsewhere, and no model weights are here.
   `docs/stage1.md` (data and fine-tune), `docs/stage2.md` (which 4-bit file ships, read on the sealed suite),
   `docs/stage1_1.md` (the patch for replies that invent what the user said, read on the sealed suite v2).
 
-**Status (8 December 2026): Stage 0 ran on `suda-l4` (verdict go; `docs/stage0.md`, Section 9). Stage 1's
+**Status (9 December 2026): Stage 0 ran on `suda-l4` (verdict go; `docs/stage0.md`, Section 9). Stage 1's
 pilot and full run: go (`docs/stage1.md`, Section 12). Stage 2: go, and the app's file is the Q4_0 file
 (`docs/stage2.md`, Section 12). Stage 1.1: stop (`docs/stage1_1.md`, Section 12), and the fine-tuning ends there.
-The release is v1.0's Q4_0 file, on the Hugging Face Hub with its model card (`docs/release.md`).**
+The release is v1.0's Q4_0 file on the Hugging Face Hub with its model card, beside the dataset of its 24,000
+training dialogues and a private archive (`docs/release.md`).**
 
 ## Layout
 
@@ -28,10 +29,11 @@ The release is v1.0's Q4_0 file, on the Hugging Face Hub with its model card (`d
 | `ko_suda/rollouts.py`, `sft.py`, `train.py`, `export.py`, `stage1.py` | Stage 1's resumable writer, examples, LoRA trainer, merge and export, runner |
 | `ko_suda/stage2.py` | Stage 2's runner: the Q4_K_M file, memory and speed, the sealed suites (the only module that opens them), the diagnostics, the local judge, the gates and the choice; Stage 1.1's reading on v2 (the design `stage1_1`) |
 | `ko_suda/callbacks.py` | Stage 1.1's diagnostic, its filter and the patch's data |
-| `ko_suda/release.py`, `release/model_card.md` | the release: the chosen file checked, the Hub repository's files and its model card, the upload to a private repository |
+| `ko_suda/release.py`, `release/model_card.md`, `release/dataset_card.md` | the release: the chosen file checked; the training dialogues scanned and checked; the Hub repositories' files and their cards; the uploads to private repositories |
 | `ko_suda/guard/` | the offline guardrail's reference (`docs/guardrail_spec.md`) |
 | `ko_suda/hub.py`, `stats.py`, `common.py` | pinned downloads with hashes; bootstrap intervals; helpers |
 | `data/probes/`, `data/lexicons/`, `data/stage1/`, `data/stage2/` | the Korean probes, phrase lists, seed bank and judge's requests, written for this repository |
+| `data/release/` | the model card's example (`card.json`) and the dataset scan's further personal-data patterns (`scan.json`) |
 | `data/sealed/`, `data/sealed_v2/` | the sealed suites: v1, frozen on 6 December 2026 and spent by Stage 2's run; v2, frozen on 8 December 2026 for Stage 1.1's |
 | `scripts/ncp/` | the machine's scripts (`env.sh` holds its rules; the name is historical) |
 | `docs/` | the plan, the pre-registrations, the licence audit, provenance |
@@ -87,14 +89,17 @@ bash scripts/ncp/stage1_1.sh run    # after the author's confirmation, in tmux (
 bash scripts/ncp/stage1_1.sh show   # the diagnostic, the patch's Stage 1 reading and the reading on v2
 ```
 
-The release (`docs/release.md`): v1.0's Q4_0 file on the Hugging Face Hub, private until the author makes it
-public there.
+The release (`docs/release.md`): v1.0's Q4_0 file and the dataset of its training dialogues on the Hugging Face
+Hub, each private until the author makes it public there, and an archive that stays private.
 
 ```bash
-bash scripts/ncp/release.sh check     # offline: the file is the one Stage 1 exported and Stage 2 chose
-bash scripts/ncp/release.sh bundle    # offline: the repository's files under runs/release/v1.0/
-bash scripts/ncp/release.sh upload    # a private model repository (a write token in HF_TOKEN), every file checked
-bash scripts/ncp/release.sh archive   # optional: the runs' records in a second private repository
+bash scripts/ncp/release.sh check            # offline: the file is the one Stage 1 exported and Stage 2 chose
+bash scripts/ncp/release.sh dataset-scan     # offline: the dialogues against the guardrail's lists; a report only
+bash scripts/ncp/release.sh bundle           # offline: the model repository's files under runs/release/v1.0/
+bash scripts/ncp/release.sh dataset-bundle   # offline: the dataset repository's files (EXCLUDE=file to leave some out)
+bash scripts/ncp/release.sh upload           # a private model repository (a write token in HF_TOKEN), every file checked
+bash scripts/ncp/release.sh dataset-upload   # a private dataset repository, every file checked
+bash scripts/ncp/release.sh archive          # optional: the runs' records in a third private repository
 ```
 
 The guardrail (`docs/guardrail_spec.md`): `ko_suda/guard/` is the reference, `data/guard/vectors.json` the test

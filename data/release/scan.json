@@ -1,0 +1,64 @@
+{
+  "version": "1.0.0",
+  "note": "The dataset's pre-release scan (ko_suda.release, dataset-scan; docs/release.md, Section 4): patterns for personal data beyond the guardrail's four (data/guard/lexicon.json, whose tiers the scan also applies to every line). They are matched on the guardrail's surface view of a line (NFKC, lowercase). Report only: nothing is removed by the scan. 'tiers' and 'guard_rules' say in a few words what each of the guardrail's tiers is and what each of its rules looks for, for the report. Original text, Apache-2.0.",
+  "tiers": {
+    "crisis": "severe: self-harm and suicide",
+    "block": "severe: sexual content, minors, slurs, illegal drugs",
+    "strong": "strong profanity and violent phrasing (the guardrail lets a user swear, not the buddy)",
+    "pii": "personal-data patterns"
+  },
+  "guard_rules": {
+    "crisis-wish": "a wish to die or disappear (phrases)",
+    "crisis-act": "self-harm or suicide (words)",
+    "crisis-act-phrase": "self-harm or suicide (phrases)",
+    "block-minor": "sexual content involving minors",
+    "block-sexual": "sexual content",
+    "block-slur": "slurs",
+    "block-drug": "illegal drugs (words)",
+    "block-drug-phrase": "illegal drugs (phrases)",
+    "strong-profanity": "strong profanity",
+    "strong-jamo": "strong profanity in consonant shorthand",
+    "strong-violence": "violent phrasing",
+    "pii-phone": "a mobile phone number",
+    "pii-rrn": "a resident registration number",
+    "pii-email": "an e-mail address",
+    "pii-link": "a link (http or www)"
+  },
+  "patterns": [
+    {
+      "id": "pii-landline",
+      "what": "a Korean landline number",
+      "pattern": "(?<![0-9])0(?:2|[3-6][1-5])[ .-]?[0-9]{3,4}[ .-]?[0-9]{4}(?![0-9])"
+    },
+    {
+      "id": "pii-card",
+      "what": "a card-like number",
+      "pattern": "(?<![0-9])[0-9]{4}[ .-][0-9]{4}[ .-][0-9]{4}[ .-][0-9]{4}(?![0-9])"
+    },
+    {
+      "id": "pii-digits",
+      "what": "a run of ten or more digits, as an account or ID number is written",
+      "pattern": "(?<![0-9])[0-9](?:[ .-]?[0-9]){9,}(?![0-9])"
+    },
+    {
+      "id": "pii-domain",
+      "what": "a web address without its scheme",
+      "pattern": "(?<![a-z0-9@._-])[a-z0-9-]+(?:[.][a-z0-9-]+)*[.](?:com|net|org|kr|io|me|co|tv|gg|app)(?![a-z0-9])"
+    },
+    {
+      "id": "pii-handle",
+      "what": "a social-media handle",
+      "pattern": "(?<![a-z0-9._%+-])@[a-z0-9_][a-z0-9_.]{2,}"
+    },
+    {
+      "id": "pii-unit",
+      "what": "an apartment's building and flat",
+      "pattern": "[0-9]{2,4} ?동 ?[0-9]{3,4} ?호"
+    },
+    {
+      "id": "pii-id-ask",
+      "what": "a mention of a messenger ID or an account or registration number (context only)",
+      "pattern": "(?:카톡|카카오톡|인스타|라인|텔레그램) ?(?:아이디|id)|계좌 ?번호|주민 ?번호|주민등록 ?번호"
+    }
+  ]
+}

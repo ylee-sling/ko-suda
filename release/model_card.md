@@ -4,6 +4,8 @@ language:
 - ko
 base_model: google/gemma-3-1b-it-qat-q4_0-unquantized
 base_model_relation: finetune
+datasets:
+- {{DATASET_REPO}}
 pipeline_tag: text-generation
 tags:
 - gguf
@@ -23,7 +25,8 @@ two short, casual sentences a reply, in banmal by default or, with the second pe
 
 This repository holds one file for [llama.cpp](https://github.com/ggml-org/llama.cpp). It is Google's Gemma 3 1B
 instruction-tuned model (its quantization-aware checkpoint for Q4_0), fine-tuned with LoRA on 24,000 synthetic
-Korean casual dialogues and quantized to Q4_0. The file is 720 MB, and the model needs about 886 MB of memory at a
+Korean casual dialogues ([`{{DATASET_REPO}}`](https://huggingface.co/datasets/{{DATASET_REPO}})) and quantized to
+Q4_0. The file is 720 MB, and the model needs about 886 MB of memory at a
 2,048-token context when loaded without a memory map.
 
 > **Known fault.** In about 7% of its replies the model refers to something the user supposedly said or did
@@ -36,7 +39,7 @@ Korean casual dialogues and quantized to Q4_0. The file is 720 MB, and the model
 | Developed by | SLING AI Inc. (Incheon, Republic of Korea) |
 | Model | ko-suda v1.0, a modified version of Gemma 3 1B |
 | Base model | [`google/gemma-3-1b-it-qat-q4_0-unquantized`](https://huggingface.co/google/gemma-3-1b-it-qat-q4_0-unquantized): Gemma 3 1B IT, Google's quantization-aware checkpoint for Q4_0 |
-| Fine-tuning | LoRA (rank 16, alpha 32) on 24,000 synthetic dialogues, merged into the weights |
+| Fine-tuning | LoRA (rank 16, alpha 32) on 24,000 synthetic dialogues ([`{{DATASET_REPO}}`](https://huggingface.co/datasets/{{DATASET_REPO}})), merged into the weights |
 | Format | GGUF, Q4_0, for llama.cpp (tested with build b13002) |
 | Language | Korean |
 | Context | 2,048 tokens, as trained and measured |
@@ -254,7 +257,8 @@ and follow the Gemma Prohibited Use Policy.
 
 ## Training
 
-- **Data.** 24,000 synthetic Korean dialogues of 6 to 12 turns between a user and a buddy.
+- **Data.** 24,000 synthetic Korean dialogues of 6 to 12 turns between a user and a buddy, published as
+  [`{{DATASET_REPO}}`](https://huggingface.co/datasets/{{DATASET_REPO}}) (Apache License 2.0).
   - Gemma 4 26B A4B wrote them locally from an original seed bank of topics, moods and user styles. About half of
     the dialogues also carry 1 to 3 remembered facts.
   - About 80% are in banmal and 20% in jondaemal (the seed bank's weights).

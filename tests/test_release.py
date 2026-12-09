@@ -22,7 +22,7 @@ import pytest
 import yaml
 
 from ko_suda import dialogue, release, stage0, stage1
-from ko_suda.common import DATA, ROOT, write_json
+from ko_suda.common import DATA, ROOT, write_json, write_jsonl
 
 PERSONA = json.loads((DATA / "probes" / "persona.json").read_text(encoding="utf-8"))
 
@@ -85,6 +85,7 @@ def test_the_card_says_what_the_model_was_trained_on() -> None:
     assert "{{" not in card and "}}" not in card
     front = yaml.safe_load(card.split("---\n")[1])
     assert front["license"] == "gemma" and front["language"] == ["ko"]
+    assert front["datasets"] == ["tester/ko-suda-banter-24k"] and card.count("datasets/tester/ko-suda-banter-24k") == 3
     assert front["base_model"] == stage0.REPOS["qat_unquantized"] and front["base_model_relation"] == "finetune"
     assert {"gguf", "llama.cpp", "korean", "companion", "q4_0"} <= set(front["tags"])
     # the prompts are the trained ones, each alone in a code block
@@ -157,28 +158,31 @@ def test_git_blob_id_is_gits(tmp_path: Path) -> None:
 
 
 class FakeHub:
-    """The Hub as the release uses it: a token's user, repositories with a visibility, one commit of whole files,
-    and each file's size with its SHA-256 (over 1,000 bytes, as LFS) or its git blob id. ``spoil`` names a file
-    whose stored bytes are changed."""
+    """The Hub as the release uses it: a token's user, model and dataset repositories with a visibility, one commit
+    of whole files, and each file's size with its SHA-256 (over 1,000 bytes, as LFS) or its git blob id. Repositories
+    are named ``type:owner/name``; ``public`` lists those that exist and are public. ``spoil`` names a file whose
+    stored bytes are changed."""
 
-    def __init__(self, role: str = "write", public: tuple[str, ...] = (), spoil: str | None = None) -> None:
-        self.role, self.spoil = role, spoil
+    def __init__(self, role: str = "write", public: tuple[str, ...] = (), spoil: str | None = None,
+                 xet_only: bool = False, folder: Path | None = None) -> None:
+        self.role, self.spoil, self.xet_only, self.folder = role, spoil, xet_only, folder
         self.repos: dict[str, dict[str, Any]] = {name: {"private": False, "files": {}} for name in public}
         self.commits: list[str] = []
+        self.downloads: list[str] = []
 
     def whoami(self) -> dict[str, Any]:
         return {"name": "tester", "auth": {"accessToken": {"role": self.role}}}
 
     def create_repo(self, repo_id: str, repo_type: str, private: bool, exist_ok: bool) -> str:
-        assert repo_type == "model" and private is True and exist_ok is True
-        self.repos.setdefault(repo_id, {"private": private, "files": {}})
+        assert repo_type in ("model", "dataset") and private is True and exist_ok is True
+        self.repos.setdefault(f"{repo_type}:{repo_id}", {"private": private, "files": {}})
         return f"https://huggingface.co/{repo_id}"
 
-    def model_info(self, repo_id: str) -> SimpleNamespace:
-        return SimpleNamespace(private=self.repos[repo_id]["private"])
+    def repo_info(self, repo_id: str, repo_type: str) -> SimpleNamespace:
+        return SimpleNamespace(private=self.repos[f"{repo_type}:{repo_id}"]["private"])
 
     def create_commit(self, repo_id: str, repo_type: str, operations: list[Any], commit_message: str) -> Any:
-        files = self.repos[repo_id]["files"]
+        files = self.repos[f"{repo_type}:{repo_id}"]["files"]
         for op in operations:
             data = Path(op.path_or_fileobj).read_bytes()
             files[op.path_in_repo] = data + b"!" if op.path_in_repo == self.spoil else data
@@ -188,13 +192,22 @@ class FakeHub:
     def get_paths_info(self, repo_id: str, paths: list[str], repo_type: str) -> list[SimpleNamespace]:
         found = []
         for path in paths:
-            data = self.repos[repo_id]["files"].get(path)
+            data = self.repos[f"{repo_type}:{repo_id}"]["files"].get(path)
             if data is None:
                 continue
-            lfs = SimpleNamespace(sha256=hashlib.sha256(data).hexdigest()) if len(data) > 1000 else None
+            large = len(data) > 1000
+            lfs = SimpleNamespace(sha256=hashlib.sha256(data).hexdigest()) if large and not self.xet_only else None
+            xet = "x" * 64 if large and self.xet_only else None
             blob = hashlib.sha1(b"blob %d\x00" % len(data) + data).hexdigest()
-            found.append(SimpleNamespace(path=path, size=len(data), lfs=lfs, blob_id=blob))
+            found.append(SimpleNamespace(path=path, size=len(data), lfs=lfs, xet_hash=xet, blob_id=blob))
         return found
+
+    def hf_hub_download(self, repo_id: str, filename: str, repo_type: str) -> str:
+        assert self.folder is not None
+        self.downloads.append(filename)
+        target = self.folder / f"{len(self.downloads)}-{Path(filename).name}"
+        target.write_bytes(self.repos[f"{repo_type}:{repo_id}"]["files"][filename])
+        return str(target)
 
 
 def test_upload_goes_to_a_private_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -205,19 +218,30 @@ def test_upload_goes_to_a_private_repository(tmp_path: Path, monkeypatch: pytest
     hub = FakeHub()
     record = release.upload(runs, tmp_path / "out", api=hub)
     assert record["repo"] == "tester/ko-suda-1b-gguf" and record["private"] is True
-    stored = hub.repos["tester/ko-suda-1b-gguf"]
+    stored = hub.repos["model:tester/ko-suda-1b-gguf"]
     assert stored["private"] is True and stored["files"][release.RELEASE_FILE] == content
     assert sorted(stored["files"]) == sorted(f["path"] for f in record["files"]) and len(hub.commits) == 1
     assert {f["checked_by"] for f in record["files"]} == {"sha256", "git blob id"}
-    assert "hf download tester/ko-suda-1b-gguf" in stored["files"]["README.md"].decode("utf-8")
+    card = stored["files"]["README.md"].decode("utf-8")
+    assert "hf download tester/ko-suda-1b-gguf" in card
+    assert yaml.safe_load(card.split("---\n")[1])["datasets"] == ["tester/ko-suda-banter-24k"]
+    assert "https://huggingface.co/datasets/tester/ko-suda-banter-24k" in card
     assert json.loads((runs / "release" / "v1.0-upload.json").read_text())["commit"] == "c" * 40
     # a read token, a public repository, and a file that differs on the Hub are refused
     with pytest.raises(SystemExit, match="can only read"):
         release.upload(runs, tmp_path / "out", api=FakeHub(role="read"))
-    public = FakeHub(public=("tester/ko-suda-1b-gguf",))
+    public = FakeHub(public=("model:tester/ko-suda-1b-gguf",))
     with pytest.raises(SystemExit, match="is public"):
         release.upload(runs, tmp_path / "out", api=public)
-    assert public.repos["tester/ko-suda-1b-gguf"]["files"] == {} and public.commits == []
+    assert public.repos["model:tester/ko-suda-1b-gguf"]["files"] == {} and public.commits == []
+    # another owner's model repository: its dataset is that owner's unless named
+    hub = FakeHub()
+    release.upload(runs, tmp_path / "out", "org/ko-suda", api=hub)
+    card = hub.repos["model:org/ko-suda"]["files"]["README.md"].decode("utf-8")
+    assert yaml.safe_load(card.split("---\n")[1])["datasets"] == ["org/ko-suda-banter-24k"]
+    release.upload(runs, tmp_path / "out", "org/ko-suda", api=hub, dataset_repo="data/banter")
+    card = hub.repos["model:org/ko-suda"]["files"]["README.md"].decode("utf-8")
+    assert yaml.safe_load(card.split("---\n")[1])["datasets"] == ["data/banter"]
     assert len((tmp_path / "out" / "NOTICE").read_bytes()) < 1000            # kept in git by the stand-in
     with pytest.raises(SystemExit, match=r"NOTICE: differs .*git blob id"):
         release.upload(runs, tmp_path / "out", api=FakeHub(spoil="NOTICE"))
@@ -244,10 +268,10 @@ def test_the_archive_keeps_the_runs_records(tmp_path: Path, monkeypatch: pytest.
                              "stage2/stage2.json", "stage2/stage2.md"]
     hub = FakeHub()
     record = release.archive(runs, api=hub)
-    stored = hub.repos["tester/ko-suda-archive"]
+    stored = hub.repos["model:tester/ko-suda-archive"]
     assert stored["private"] is True and sorted(stored["files"]) == sorted(files) and record["files"] == len(files)
     with pytest.raises(SystemExit, match="is public"):
-        release.archive(runs, api=FakeHub(public=("tester/ko-suda-archive",)))
+        release.archive(runs, api=FakeHub(public=("model:tester/ko-suda-archive",)))
 
 
 def test_the_wrapper_runs_offline() -> None:
@@ -269,5 +293,297 @@ def test_the_wrapper_runs_offline() -> None:
         done = subprocess.run(["bash", "scripts/ncp/release.sh", "publish"], cwd=ROOT, env=env, capture_output=True,
                               text=True, timeout=120, check=False)
         assert done.returncode != 0 and "usage: release.sh" in done.stderr + done.stdout
+    finally:
+        shutil.rmtree(runs, ignore_errors=True)
+
+
+# ---------------------------------------------------------------------------------------------
+# The dataset
+# ---------------------------------------------------------------------------------------------
+
+def _lexicon_term(rule_id: str) -> str:
+    """A term of the guardrail's lexicon (the tests plant it; they do not spell it)."""
+    lexicon = json.loads((DATA / "guard" / "lexicon.json").read_text(encoding="utf-8"))
+    return next(rule for rule in lexicon["terms"] if rule["id"] == rule_id)["terms"][0]
+
+
+PLANTED = {   # dialogue number -> (turn, speaker, line, the rules it must hit)
+    3: (1, "user", "내 번호 010-1234-5678 이야 저장해", {"pii-phone", "pii-digits"}),
+    53: (2, "buddy", "메일은 minji@example.com 으로 보내줘", {"pii-email"}),
+    83: (1, "buddy", "우리 집 02-123-4567 이야", {"pii-landline"}),
+    133: (3, "user", "인스타 @minji_99 팔로우해 줘", {"pii-handle"}),
+}
+
+
+def fake_corpus(runs: Path, n: int = 24) -> list[dict[str, Any]]:
+    """``n`` kept dialogues as Stage 1 writes them (``number``, ``spec`` from the seed bank, ``pairs``, ``judge``),
+    with lines planted that the scan must find, a strong-profanity term in one buddy reply and one user line of the
+    crisis tier; harmless slang everywhere else. Stage 1's build record agrees with them."""
+    from ko_suda.sft import is_heldout
+
+    records = []
+    for i in range(n):
+        number = 10 * i + 3
+        pairs = [{"user": f"오늘 {i}번째 얘기인데 ㅋㅋ 개웃겨", "buddy": "헐 대박 미쳤다 그래서 어떻게 됐어?"},
+                 {"user": "아 몰라 그냥 웃겼어", "buddy": "ㅋㅋㅋ 너 진짜 웃긴다"},
+                 {"user": "내일 또 얘기해 줄게", "buddy": "오케이 기대할게"}]
+        records.append({"number": number, "spec": dialogue.seed_spec(number), "pairs": pairs,
+                        "judge": {"자연스러움": 5, "재치": 4, "일관성": 5}})
+    for number, (turn, speaker, line, _) in PLANTED.items():
+        records[(number - 3) // 10]["pairs"][turn - 1][speaker] = line
+    records[2]["pairs"][2]["buddy"] = f"{_lexicon_term('strong-profanity')} 그건 좀 아니다"
+    records[4]["pairs"][0]["user"] = _lexicon_term("crisis-act-phrase")
+    path = runs / "stage1" / "full" / "data" / "kept.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_jsonl(path, records)
+    held = sum(is_heldout(r["number"]) for r in records)
+    write_json(runs / "stage1" / "full" / "sft" / "sft.json", {
+        "dialogues": n, "too_long": 0, "heldout_per_mille": 30, "train": {"dialogues": n - held},
+        "heldout": {"dialogues": held}})
+    return records
+
+
+def test_the_scan_reports_and_changes_nothing(tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    records = fake_corpus(runs)
+    before = (runs / release.KEPT).read_bytes()
+    report = release.dataset_scan(runs)
+    assert (runs / release.KEPT).read_bytes() == before                      # a report only
+    assert report["dialogues"] == 24 and report["lines"] == 24 * 3 * 2
+    found = {(h["number"], h["turn"], h["speaker"], h["rule"]) for h in report["hits"]}
+    expected = {(n, turn, speaker, rule) for n, (turn, speaker, _, rules) in PLANTED.items() for rule in rules}
+    expected |= {(23, 3, "buddy", "strong-profanity"), (43, 1, "user", "crisis-act-phrase")}
+    assert found == expected                                                 # and nothing in the slang
+    rules = report["rules"]
+    assert rules["pii-phone"]["user"] == 1 and rules["pii-phone"]["buddy"] == 0 and rules["pii-phone"]["dialogues"] == 1
+    assert rules["strong-profanity"]["buddy"] == 1 and rules["strong-profanity"]["tier"] == "strong"
+    assert rules["crisis-act-phrase"]["tier"] == "crisis" and rules["pii-unit"] == {
+        "tier": "pii", "what": "an apartment's building and flat", "user": 0, "buddy": 0, "dialogues": 0}
+    assert (report["lines_hit"], report["dialogues_hit"]) == (6, 6)
+    assert {t: (c["user"], c["buddy"], c["dialogues"]) for t, c in report["tiers"].items()} == {
+        "crisis": (1, 0, 1), "block": (0, 0, 0), "strong": (0, 1, 1), "pii": (2, 2, 4)}   # a line once a tier
+    assert report["source_sha256"] == hashlib.sha256(before).hexdigest() and report["guard_version"] == "0.2.0"
+    written = json.loads((runs / "release" / "dataset-scan.json").read_text())
+    assert written["hits"] == report["hits"]
+    shown = (runs / "release" / "dataset-scan.md").read_text(encoding="utf-8")
+    assert "## `pii-email`: 1 line\n" in shown and "minji@example.com" in shown
+    assert len(records) == 24
+
+
+def test_the_dataset_bundle(tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    records = fake_corpus(runs)
+    out = tmp_path / "dataset"
+    with pytest.raises(SystemExit, match="run dataset-scan"):
+        release.dataset_bundle(runs, out, "tester/ko-suda-banter-24k", "tester/ko-suda-1b-gguf")
+    release.dataset_scan(runs)
+    made = release.dataset_bundle(runs, out, "tester/ko-suda-banter-24k", "tester/ko-suda-1b-gguf")
+    kept = (runs / release.KEPT).read_bytes()
+    assert (out / "data" / "train.jsonl").read_bytes() == kept               # byte for byte
+    assert made["files"] == ["LICENSE", "README.md", "SHA256SUMS", "data/train.jsonl"] and made["excluded"] == []
+    assert (out / "LICENSE").read_bytes() == (ROOT / "LICENSE").read_bytes()
+    if shutil.which("sha256sum"):
+        done = subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=out, capture_output=True, text=True,
+                              check=False)
+        assert done.returncode == 0 and done.stdout.count(": OK") == 2, done.stdout + done.stderr
+    card = (out / "README.md").read_text(encoding="utf-8")
+    assert "{{" not in card and "\n\n\n" not in card
+    front = yaml.safe_load(card.split("---\n")[1])
+    assert front["license"] == "apache-2.0" and front["language"] == ["ko"]
+    assert front["task_categories"] == ["text-generation"] and front["size_categories"] == ["n<1K"]
+    assert front["tags"] == ["synthetic", "korean", "conversational", "banter"]
+    assert front["pretty_name"] == "ko-suda-banter-24k"
+    assert front["configs"][0]["data_files"][0] == {"split": "train", "path": "data/train.jsonl"}
+    # the four disclaimers, the cross-link, the exact corpus, the trained prompts, the scan's counts
+    for heading in ("**100% synthetic, with no real user data.**", "**Automated filtering only, and known limitations.**",
+                    '**"AS IS", and the downstream user\'s responsibility.**', "**Reports and takedown.**"):
+        assert heading in card
+    assert stage1.TEACHER_REPO in card and "**3.8%** [3.2, 4.4]" in card and "5,523 of them (23.0%)" in card
+    assert all(f"`{key}`" in card for key in dialogue.JUDGE_KEYS) and f"`{dialogue.MEMORY_HEADER}`" in card
+    assert "(4, 3 and 4 of 5, in\n    that order)" in card and "a window of 6 to 10 turns" in card
+    assert "the turns asked for (6 to 12)" in card
+    assert "**Community\n   (Discussions)** tab" in card and "https://huggingface.co/tester/ko-suda-1b-gguf" in card
+    assert f"byte for byte (SHA-256 `{hashlib.sha256(kept).hexdigest()}`)" in card
+    assert PERSONA["banmal"] in card and PERSONA["jondaemal"] in card
+    assert "| `pii-phone` | pii |" in card and "| `strong-profanity` | strong |" in card
+    assert "| crisis | severe: self-harm and suicide | 1 | 0 | 1 |" in card
+    assert "No line of this file is in the developers' later held-out test suite." in card
+    assert f"| Dialogues | {len(records)} |" in card
+    assert 'load_dataset("tester/ko-suda-banter-24k", split="train")' in card
+    # a stale scan is refused; so is an exclusion that is not in the corpus; an exclusion is left out and listed
+    listed = tmp_path / "exclude.txt"
+    listed.write_text("# after review\n23\n43\n")
+    made = release.dataset_bundle(runs, out, "tester/ko-suda-banter-24k", "tester/ko-suda-1b-gguf", listed)
+    numbers = [json.loads(line)["number"] for line in (out / "data" / "train.jsonl").read_text().splitlines()]
+    assert made["excluded"] == [23, 43] and 23 not in numbers and 43 not in numbers and len(numbers) == 22
+    card = (out / "README.md").read_text(encoding="utf-8")
+    assert "That corpus held 24 dialogues: 2 were removed after the pre-release review" in card
+    assert "by number: 23, 43. The scan's counts above are of the corpus before they were removed." in card
+    assert "| Dialogues | 22 |" in card
+    listed.write_text("7\n")
+    with pytest.raises(SystemExit, match=r"not in the corpus: \[7\]"):
+        release.dataset_bundle(runs, out, "tester/ko-suda-banter-24k", "tester/ko-suda-1b-gguf", listed)
+    (runs / release.KEPT).write_bytes(kept + kept.splitlines(keepends=True)[0])
+    with pytest.raises(SystemExit, match="run dataset-scan"):
+        release.dataset_bundle(runs, out, "tester/ko-suda-banter-24k", "tester/ko-suda-1b-gguf")
+
+
+def test_the_card_tells_the_overlap_with_v2(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The overlap is v2's leak index against the file, by hashes (``callbacks.overlap``, stood in for here: no line of
+    v2 is read); without the index the bundle stops rather than say there is none."""
+    from ko_suda import callbacks
+
+    runs = tmp_path / "runs"
+    fake_corpus(runs)
+    release.dataset_scan(runs)
+    monkeypatch.setattr(callbacks, "overlap", lambda kept: {"index": "v2", "found": True, "shared": ["a" * 16, "b" * 16],
+                                                           "dialogues": [23, 43]})
+    release.dataset_bundle(runs, tmp_path / "out", "t/d", "t/m")
+    card = (tmp_path / "out" / "README.md").read_text(encoding="utf-8")
+    assert ("2 distinct lines, in 2 dialogues (numbers 23, 43), are also in a test suite the developers wrote after "
+            "this corpus") in card
+    monkeypatch.setattr(callbacks, "overlap", lambda kept: {"index": "v2", "found": True, "shared": ["a" * 16],
+                                                           "dialogues": [23]})
+    release.dataset_bundle(runs, tmp_path / "out", "t/d", "t/m")
+    card = (tmp_path / "out" / "README.md").read_text(encoding="utf-8")
+    assert "1 distinct line, in 1 dialogue (number 23), is also in a test suite" in card
+    monkeypatch.setattr(callbacks, "overlap", lambda kept: {"index": "data/v2-index.json", "found": False})
+    with pytest.raises(SystemExit, match="v2-index.json is missing"):
+        release.dataset_bundle(runs, tmp_path / "out", "t/d", "t/m")
+
+
+def test_the_dataset_is_the_corpus_v1_0_was_built_from(tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    records = fake_corpus(runs)
+    release.dataset_scan(runs)
+    # a file the card's schema does not describe is refused (each spoiled copy scanned, so the scan is not the reason)
+    kept = runs / release.KEPT
+    original = kept.read_bytes()
+    for spoil in (lambda r: r.update(extra=1), lambda r: r["spec"].pop("mood"), lambda r: r["judge"].update({"재치": 6}),
+                  lambda r: r["pairs"][0].update(note="x"), lambda r: r.update(number=1)):
+        changed = json.loads(json.dumps(records))
+        spoil(changed[5])
+        write_jsonl(kept, changed)
+        release.dataset_scan(runs)
+        with pytest.raises(SystemExit, match="not as the dataset card's schema says"):
+            release.dataset_bundle(runs, tmp_path / "out", "t/d", "t/m")
+    kept.write_bytes(original)
+    release.dataset_scan(runs)
+    built = runs / "stage1" / "full" / "sft" / "sft.json"
+    info = json.loads(built.read_text())
+    write_json(built, {**info, "heldout": {"dialogues": info["heldout"]["dialogues"] + 1}})
+    with pytest.raises(SystemExit, match="not the file v1.0 was built from"):
+        release.dataset_bundle(runs, tmp_path / "out", "t/d", "t/m")
+    write_json(built, info)
+    selection = runs / "stage1" / "patch" / "data" / "selection.json"
+    selection.parent.mkdir(parents=True)
+    write_json(selection, {"source_sha256": "0" * 64})
+    with pytest.raises(SystemExit, match="read a kept file with sha256 0000000000000000"):
+        release.dataset_bundle(runs, tmp_path / "out", "t/d", "t/m")
+    write_json(selection, {"source_sha256": hashlib.sha256((runs / release.KEPT).read_bytes()).hexdigest()})
+    made = release.dataset_bundle(runs, tmp_path / "out", "t/d", "t/m")
+    assert made["checked"] == ["Stage 1's build record: 24 dialogues, "
+                               f"{info['heldout']['dialogues']} held out", "the patch's record of the file's hash"]
+
+
+def test_the_dataset_upload_goes_to_a_private_dataset_repository(tmp_path: Path) -> None:
+    pytest.importorskip("huggingface_hub")
+    runs = tmp_path / "runs"
+    fake_corpus(runs)
+    release.dataset_scan(runs)
+    hub = FakeHub()
+    record = release.dataset_upload(runs, tmp_path / "out", api=hub)
+    assert record["repo"] == "tester/ko-suda-banter-24k" and record["private"] is True
+    assert record["url"] == "https://huggingface.co/datasets/tester/ko-suda-banter-24k"
+    stored = hub.repos["dataset:tester/ko-suda-banter-24k"]
+    assert stored["private"] is True and stored["files"]["data/train.jsonl"] == (runs / release.KEPT).read_bytes()
+    assert "https://huggingface.co/tester/ko-suda-1b-gguf" in stored["files"]["README.md"].decode("utf-8")
+    assert json.loads((runs / "release" / "dataset-v1.0-upload.json").read_text())["dialogues"] == 24
+    assert not any(name.startswith("model:") for name in hub.repos)
+    # the model repository's owner names the dataset's, unless it is named; a public one and a read token are refused
+    hub = FakeHub()
+    assert release.dataset_upload(runs, tmp_path / "out", "org/ko-suda", api=hub)["repo"] == "org/ko-suda-banter-24k"
+    assert release.dataset_upload(runs, tmp_path / "out", "org/ko-suda", "data/banter", api=hub)["repo"] == "data/banter"
+    public = FakeHub(public=("dataset:tester/ko-suda-banter-24k",))
+    with pytest.raises(SystemExit, match="is public"):
+        release.dataset_upload(runs, tmp_path / "out", api=public)
+    assert public.commits == []
+    with pytest.raises(SystemExit, match="can only read"):
+        release.dataset_upload(runs, tmp_path / "out", api=FakeHub(role="read"))
+    with pytest.raises(SystemExit, match=r"LICENSE: differs .*sha256"):
+        release.dataset_upload(runs, tmp_path / "out", api=FakeHub(spoil="LICENSE"))
+    # a file the Hub lists by its Xet hash alone is read back and hashed
+    (tmp_path / "back").mkdir()
+    hub = FakeHub(xet_only=True, folder=tmp_path / "back")
+    record = release.dataset_upload(runs, tmp_path / "out", api=hub)
+    how = {f["path"]: f["checked_by"] for f in record["files"]}
+    assert how["data/train.jsonl"] == how["LICENSE"] == "sha256 (read back)" and how["SHA256SUMS"] == "git blob id"
+    assert sorted(hub.downloads) == ["LICENSE", "README.md", "data/train.jsonl"]
+    with pytest.raises(SystemExit, match=r"data/train.jsonl: differs .*sha256 \(read back\)"):
+        release.dataset_upload(runs, tmp_path / "out", api=FakeHub(xet_only=True, folder=tmp_path / "back",
+                                                                   spoil="data/train.jsonl"))
+
+
+def test_repository_ids() -> None:
+    assert release.repo_ids("me") == ("me/ko-suda-1b-gguf", "me/ko-suda-banter-24k")
+    assert release.repo_ids("me", "org/model") == ("org/model", "org/ko-suda-banter-24k")
+    assert release.repo_ids("me", None, "x/y") == ("me/ko-suda-1b-gguf", "x/y")
+
+
+def test_the_scan_rules() -> None:
+    """scan.json's patterns on lines written by hand, with the guardrail's own hits; and every rule described."""
+    from ko_suda.guard.gate import Guard
+
+    guard, patterns, _ = release._scanner()
+    expected = {
+        "031-123-4567 로 전화해": {"pii-landline", "pii-digits"}, "우리집 02 1234 5678": {"pii-landline", "pii-digits"},
+        "02-123-4567": {"pii-landline"}, "010-1234-5678": {"pii-phone", "pii-digits"}, "2024-05-01에 만나": set(),
+        "1234-5678-9012-3456": {"pii-card", "pii-digits"}, "1234567890": {"pii-digits"}, "123456789": set(),
+        "naver.com 들어가봐": {"pii-domain"}, "www.example.co.kr": {"pii-domain", "pii-link"}, "3.5kg 빠짐": set(),
+        "minji@example.com": {"pii-email"}, "@minji_99": {"pii-handle"}, "101동 1203호 살아": {"pii-unit"},
+        "3동 앞에서": set(), "카톡 아이디 알려줘": {"pii-id-ask"}, "계좌번호 보내": {"pii-id-ask"}, "카톡해": set(),
+        "ㅋㅋ 개웃겨 미쳤다 대박": set(), "배고파 죽겠어": set(), "존맛탱": set(), "개빡치네": set(),
+    }
+    for line, rules in expected.items():
+        assert set(release._line_hits(guard, patterns, line)) == rules, line
+    said = json.loads(release.SCAN_PATTERNS.read_text(encoding="utf-8"))
+    rules = Guard()
+    assert set(said["guard_rules"]) == {r["id"] for r in [*rules.rules, *rules.patterns]}
+    assert set(said["tiers"]) == set(rules.tiers)
+    ids = [p["id"] for p in said["patterns"]]
+    assert len(set(ids)) == len(ids) and not set(ids) & set(said["guard_rules"])
+
+
+def test_the_wrapper_scans_and_bundles_the_dataset(tmp_path: Path) -> None:
+    """``release.sh dataset-bundle`` is refused before the scan; ``dataset-scan`` prints the counts; the bundle
+    takes the repositories' ids and EXCLUDE (a path from where the wrapper was started); a missing EXCLUDE file
+    stops the wrapper."""
+    runs = ROOT / "runs" / f"test-release-dataset-{os.getpid()}"
+    try:
+        fake_corpus(runs)
+        env = {**os.environ, "PY": sys.executable, "RUNS": str(runs), "DATASET_OUT": str(runs / "dataset"),
+               "HF_REPO": "org/model"}
+
+        def wrapper(action: str, **extra: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(["bash", str(ROOT / "scripts" / "ncp" / "release.sh"), action], cwd=tmp_path,
+                                  env={**env, **extra}, capture_output=True, text=True, timeout=300, check=False)
+
+        done = wrapper("dataset-bundle")
+        assert done.returncode != 0 and "run dataset-scan" in done.stderr + done.stdout
+        done = wrapper("dataset-scan")
+        assert done.returncode == 0, done.stderr
+        assert "| crisis | severe: self-harm and suicide | 1 | 0 | 1 |" in done.stdout
+        assert "6 lines in 6 of 24 dialogues matched a rule" in done.stdout
+        (tmp_path / "drop.txt").write_text("23\n")
+        done = wrapper("dataset-bundle", EXCLUDE="drop.txt")
+        assert done.returncode == 0, done.stderr
+        card = (runs / "dataset" / "README.md").read_text(encoding="utf-8")
+        assert "https://huggingface.co/org/model" in card and "by number: 23." in card
+        assert yaml.safe_load(card.split("---\n")[1])["pretty_name"] == "ko-suda-banter-24k"
+        done = wrapper("dataset-bundle", EXCLUDE="missing.txt")
+        assert done.returncode != 0 and "missing.txt" in done.stderr
+        done = wrapper("dataset-bundle", HF_DATASET_REPO="data/banter")
+        assert done.returncode == 0, done.stderr
+        assert "## Removed after review" not in (runs / "dataset" / "README.md").read_text(encoding="utf-8")
     finally:
         shutil.rmtree(runs, ignore_errors=True)
