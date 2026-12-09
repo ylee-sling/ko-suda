@@ -20,7 +20,11 @@ the float file as in `q4_0`. Stage 1.1 (`docs/stage1_1.md`: the patch for those 
 suite v2; `v11` against `base`, its float file and `v10` with X3 and X4 at 1.0%) is registered, built and dry-run
 in the sandbox on 8 December 2026, after the author's decisions D1 to D6 of that day. Its diagnostic ran on
 `suda-l4` that day and took the filter; before the patch trained, gate D was amended to 17,500 dialogues and D1
-withdrawn (`docs/stage1_1.md`, Section 2a): the patch trains with Stage 0's persona, as Stage 1 did.**
+withdrawn (`docs/stage1_1.md`, Section 2a). Its run (8 December 2026) is a **stop**: the patch held Stage 1's gates,
+but on v2 X3 (5.6%), X4 (6.4%) and F failed; v2 is spent. On 9 December 2026 the author ended the fine-tuning
+experiments: v1.0's Q4_0 file (`ko-suda-s1-full-Q4_0.gguf`, sha256 beginning `15cffc055a1741b6`) is the release,
+published on the Hugging Face Hub with `scripts/ncp/release.sh` and the card `release/model_card.md`
+(`docs/release.md`).**
 
 ## Working agreements
 
@@ -51,7 +55,7 @@ withdrawn (`docs/stage1_1.md`, Section 2a): the patch trains with Stage 0's pers
 ```bash
 python -m pytest        # must pass; the end-to-end dry run needs llama.cpp b13002 (KO_SUDA_LLAMA_CPP), else it is skipped
 ruff check .            # must pass
-shellcheck -x scripts/ncp/stage0.sh scripts/ncp/stage1.sh scripts/ncp/stage2.sh scripts/ncp/stage1_1.sh scripts/ncp/detached.sh
+shellcheck -x scripts/ncp/stage0.sh scripts/ncp/stage1.sh scripts/ncp/stage2.sh scripts/ncp/stage1_1.sh scripts/ncp/release.sh scripts/ncp/detached.sh
 python -m ko_suda.guard vectors --check      # the guardrail's vectors are what the reference gives
 python scripts/make_banter_sealed.py --check  # each sealed suite (v1, v2) is what its bank gives
 ```
@@ -109,4 +113,10 @@ The directory's name `scripts/ncp/` is historical: the scripts run on ko-suda's 
   the pushed registration, then runs the filter (if its rule takes it) under `runs/stage1/patch/filter/`, Stage 1's
   phase `patch` under `runs/stage1/patch/`, and Stage 2's parts with the design `stage1_1` under `runs/stage1_1/`
   (the reading `stage1_1.md`, the blind sheet, `sealed_access.jsonl` for v2), in tmux (session `ko-suda-s11`).
+- The release (`scripts/ncp/release.sh check | bundle | upload | archive`, `docs/release.md`): `bundle` checks that
+  v1.0's Q4_0 file is the one Stage 1 exported and Stage 2 chose and writes the Hub repository's files under
+  `runs/release/v1.0/`; `upload` puts them in a private model repository (`HF_REPO`, by default
+  `<user>/ko-suda-1b-gguf`) and checks every file's hash on the Hub; `archive`, optionally, keeps the run's readings,
+  adapter, float file and data in a second private repository. Both need a write token, are refused for a public
+  repository, and never make one public.
 - Commands for the author are short: anything long goes into a script.

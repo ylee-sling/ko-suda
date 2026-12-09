@@ -85,7 +85,13 @@ the full run's 24,000 dialogues (no regeneration). A diagnostic runs first and d
 filter of the teacher's own unfounded claims. It ran on 8 December 2026 and took the filter; gate D for the
 patch became 17,500 dialogues, and the plan to write the empty memory slot out was withdrawn (`docs/stage1_1.md`,
 Section 2a). A fresh sealed suite v2 reads the patch's Q4_0 file against the base,
-its float file and v1.0, with X3 and X4 at 1.0%; `q4_k_m` is not read again.
+its float file and v1.0, with X3 and X4 at 1.0%; `q4_k_m` is not read again. Its run was a stop (X3 5.6%, X4 6.4%
+and F failed, and the judge preferred v1.0), and on 9 December 2026 the author ended the fine-tuning there.
+
+### The release
+
+v1.0's Q4_0 file (`ko-suda-s1-full-Q4_0.gguf`, the file Stage 2 chose) is the app's file and the public release,
+on the Hugging Face Hub with a model card that discloses its known fault (`docs/release.md`).
 
 | Stage | L4 time | Disk |
 |---|---|---|

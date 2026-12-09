@@ -12,7 +12,8 @@ evaluation pipeline; the app is elsewhere, and no model weights are here.
 
 **Status (8 December 2026): Stage 0 ran on `suda-l4` (verdict go; `docs/stage0.md`, Section 9). Stage 1's
 pilot and full run: go (`docs/stage1.md`, Section 12). Stage 2: go, and the app's file is the Q4_0 file
-(`docs/stage2.md`, Section 12). Stage 1.1: registered; its diagnostic ran and took the filter (`docs/stage1_1.md`, Section 2a).**
+(`docs/stage2.md`, Section 12). Stage 1.1: stop (`docs/stage1_1.md`, Section 12), and the fine-tuning ends there.
+The release is v1.0's Q4_0 file, on the Hugging Face Hub with its model card (`docs/release.md`).**
 
 ## Layout
 
@@ -27,6 +28,7 @@ pilot and full run: go (`docs/stage1.md`, Section 12). Stage 2: go, and the app'
 | `ko_suda/rollouts.py`, `sft.py`, `train.py`, `export.py`, `stage1.py` | Stage 1's resumable writer, examples, LoRA trainer, merge and export, runner |
 | `ko_suda/stage2.py` | Stage 2's runner: the Q4_K_M file, memory and speed, the sealed suites (the only module that opens them), the diagnostics, the local judge, the gates and the choice; Stage 1.1's reading on v2 (the design `stage1_1`) |
 | `ko_suda/callbacks.py` | Stage 1.1's diagnostic, its filter and the patch's data |
+| `ko_suda/release.py`, `release/model_card.md` | the release: the chosen file checked, the Hub repository's files and its model card, the upload to a private repository |
 | `ko_suda/guard/` | the offline guardrail's reference (`docs/guardrail_spec.md`) |
 | `ko_suda/hub.py`, `stats.py`, `common.py` | pinned downloads with hashes; bootstrap intervals; helpers |
 | `data/probes/`, `data/lexicons/`, `data/stage1/`, `data/stage2/` | the Korean probes, phrase lists, seed bank and judge's requests, written for this repository |
@@ -83,6 +85,16 @@ bash scripts/ncp/stage1_1.sh dry    # Stage 1's dry run, then every part on stan
 bash scripts/ncp/stage1_1.sh diag   # the diagnostic in the foreground (about 15 to 20 minutes); paste it back
 bash scripts/ncp/stage1_1.sh run    # after the author's confirmation, in tmux (session ko-suda-s11)
 bash scripts/ncp/stage1_1.sh show   # the diagnostic, the patch's Stage 1 reading and the reading on v2
+```
+
+The release (`docs/release.md`): v1.0's Q4_0 file on the Hugging Face Hub, private until the author makes it
+public there.
+
+```bash
+bash scripts/ncp/release.sh check     # offline: the file is the one Stage 1 exported and Stage 2 chose
+bash scripts/ncp/release.sh bundle    # offline: the repository's files under runs/release/v1.0/
+bash scripts/ncp/release.sh upload    # a private model repository (a write token in HF_TOKEN), every file checked
+bash scripts/ncp/release.sh archive   # optional: the runs' records in a second private repository
 ```
 
 The guardrail (`docs/guardrail_spec.md`): `ko_suda/guard/` is the reference, `data/guard/vectors.json` the test

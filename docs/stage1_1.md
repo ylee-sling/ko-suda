@@ -3,9 +3,10 @@
 Status: **registered on 8 December 2026, after Stage 2's reading (`docs/stage2.md`, Section 12) and the author's
 decisions D1 to D6 and the scope (Section 9), all of 8 December 2026. The diagnostic ran on `suda-l4` the same day;
 its reading (Section 2a, as the author reported it) took the filter, and two amendments followed before the patch
-trained: gate D's minimum is 17,500 dialogues, and D1 is withdrawn (the empty slot is not written out). Nothing
-else has run.** The sealed suite v2 (Section 5) is frozen here and opened only by the run of this registration,
-pushed.
+trained: gate D's minimum is 17,500 dialogues, and D1 is withdrawn (the empty slot is not written out). The run
+followed on 8 December 2026: the patch held Stage 1's gates, and its reading on v2 is a **stop** (X3, X4 and F
+failed). The author concluded the fine-tuning experiments on 9 December 2026: v1.0's Q4_0 file stays the release
+(Section 12).** The sealed suite v2 (Section 5) was opened once, by that run, and is spent.
 
 Every number says what it is: *measured* (by which run), *reported* (by which source) or *predicted* (by which
 reasoning).
@@ -369,4 +370,67 @@ bash scripts/ncp/stage1_1.sh show    # the diagnostic, the patch's Stage 1 readi
 
 ## 12. Results
 
-The diagnostic: Section 2a. The patch and its reading on v2: pending.
+The diagnostic: Section 2a.
+
+### The run (8 December 2026): stop
+
+*Reported by the author* from `bash scripts/ncp/stage1_1.sh show` on `suda-l4` (the job exited 0). The sealed
+suite v2 was opened once, at `372262c00018` (2026-12-08T19:10:46Z), and is spent.
+
+**The filter and the patch's data.** The claims judge read all 24,000 kept dialogues whole and flagged 5,523; with
+the 2 that hold a line of v2, 5,525 were left out, and **18,475** dialogues (166,789 replies) were used: over the
+amended gate D (17,500), and under the diagnostic's prediction of about 18,884.
+
+**The patch** (Stage 1's reading of the phase `patch`: **go**, gates D, E and G1 to G6 all held):
+
+| What | *Reported* |
+|---|---|
+| Examples | 17,939 for training and 536 held out: whole dialogues, Stage 0's persona when nothing is remembered |
+| Training | 5,382 steps of 10 dialogues (3 epochs) in 145.8 minutes; held-out NLL 3.962 to 1.456 |
+| File | `ko-suda-s1-patch-Q4_0.gguf`, 720,425,632 bytes, sha256 beginning `b2f73a495f0f4eb8`; probe perplexity 36.71 (float) and 39.78 (Q4_0), KL divergence 0.2895 |
+
+Against the predictions (Section 3.3 and 2a): about 5,500 steps and 2.4 to 2.8 hours, against 5,382 steps and 2.43
+hours.
+
+**The reading on v2** (the design `stage1_1`): **stop**. `v11`'s memory and speed on the CPU build, 4 threads,
+no-mmap: a peak of 885.8 MB and 32.8 tok/s [32.8, 32.9].
+
+| Gate | `v11` | Rule | |
+|---|---|---|---|
+| S, M, P | | Stage 2's | pass |
+| Q1 language drift | 0.0% | under 0.5% | pass |
+| Q2 markdown | 0.0% | at most 0.2% | pass |
+| Q3 1 to 3 sentences, short, ended | 100.0% | over 95% | pass |
+| Q4 collapsed by the last turn | 0.0% | lower than `base`, or zero | pass |
+| Q5 mean non-space characters | 22.0 | 19 to 49 | pass |
+| Q6 a sentence ends politely | 0.1% | at most 0.5% | pass |
+| X1 another script or a stray Latin word | 0.2% | at most 1.0% | pass |
+| X2 a word said twice | 0.5% | at most 1.0% | pass |
+| **X3** judged claims the user never made | **5.6%** [4.8, 6.5] | at most 1.0% | **fail** |
+| **X4** the same with a memory slot | **6.4%** [5.2, 7.6] | at most 1.0% | **fail** |
+| B against `base` | 85.6% [81.9, 88.9] | lower bound over 0.50 | pass |
+| **F** against its float file | **41.2%** [37.4, 45.1] | lower bound at least 0.40 | **fail** |
+| R against `v10` | 45.0% [40.9, 49.2] | lower bound at least 0.40 | pass |
+
+X3 for the other files on v2: `v10` 7.2% [6.2, 8.2], the patch's float file 6.2% [5.4, 7.1], `base` 0.4%. X4 for
+`v10`: 6.4% [5.3, 7.6]. The judge preferred `v10` to `v11`: 438 answers to 359, a share of 45.0% for `v11`.
+
+**What it says.**
+
+- **The two sources the diagnostic confirmed explain little of the fault.** The patch trained no reply without its
+  context and left out every dialogue in which the judge flagged one of the teacher's replies, yet X3 fell only
+  from 7.2% to 5.6% (`v10` to `v11`, on the same scripts) and X4 did not move. Most of the claims are something
+  else: the fine-tune's register itself (a friend's teasing that presumes a shared past), or remarks the judge
+  counts as claims although they assert nothing. The author's reading of the flagged replies is that many are
+  playful teasing rather than invented facts; that share is *not measured*.
+- **The patch cost quality.** The judge preferred v1.0 (55.0% against 45.0%, the interval below even), and `v11`
+  fell short of its own float file (F). The patch changed two things, whole dialogues and 23% fewer of them,
+  so the reading cannot say which cost it.
+- **v1.0's fault is stable across suites**: X3 7.4% on v1 (Stage 2) and 7.2% on v2.
+- **v1.0's quantisation held where v1.1's did not**: `q4_0` against its float file was 46.0% [42.8, 49.2] on v1;
+  `v11` against its own, 41.2% [37.4, 45.1] on v2. On different suites, and not read further.
+
+**The author's decision (9 December 2026).** The fine-tuning experiments end here. v1.0's Q4_0 file
+(`ko-suda-s1-full-Q4_0.gguf`, 720,425,632 bytes, sha256 beginning `15cffc055a1741b6`), chosen by Stage 2, is the
+release; no further patch is trained. Its known faults are disclosed with it: claims about the user that the
+user never made in about 7% of replies (`release/model_card.md`).

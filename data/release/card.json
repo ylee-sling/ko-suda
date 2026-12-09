@@ -1,0 +1,5 @@
+{
+  "note": "Korean text for the Hugging Face model card (release/model_card.md; original text, Apache-2.0): the request example's user message, and the memory slot example's facts (taken from data/stage1/seed_bank.json, as in training).",
+  "user_example": "오늘 회사에서 하루 종일 회의만 했어",
+  "memory_facts": ["이름은 민지", "매운 음식을 좋아함"]
+}
